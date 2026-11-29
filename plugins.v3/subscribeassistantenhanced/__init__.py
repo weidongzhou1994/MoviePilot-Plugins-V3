@@ -141,7 +141,6 @@ class SubscribeAssistantEnhanced(_PluginBase):
         self._transferhistory_oper: Optional[TransferHistoryOper] = None
         self._downloadhistory_oper: Optional[DownloadHistoryOper] = None
         self._downloader_helper: Optional[DownloaderHelper] = None
-        apply_all_patches(self)
 
         # 2. 定义一个包装函数（装饰器逻辑）
         def wrapped_method(*args, **kwargs):
@@ -200,7 +199,7 @@ class SubscribeAssistantEnhanced(_PluginBase):
         if should_persist:
             self.update_config(raw_config)
             self._config = PluginConfig(raw_config)
-
+        apply_all_patches(self)
         # 启动摘要：一眼看清各业务域开关，排查"某能力为何不生效"先看这条
         cfg = self._config
         recognition_mode = cfg.recognition_guard_mode
