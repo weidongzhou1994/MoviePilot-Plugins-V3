@@ -142,23 +142,6 @@ class SubscribeAssistantEnhanced(_PluginBase):
         self._downloadhistory_oper: Optional[DownloadHistoryOper] = None
         self._downloader_helper: Optional[DownloaderHelper] = None
 
-        # 2. 定义一个包装函数（装饰器逻辑）
-        def wrapped_method(*args, **kwargs):
-            # 尝试从参数中提取 media_info
-            # 通常洗版方法第一个参数是 subscribe 或 media_info
-            media_info = kwargs.get('media_info') or (args[0] if args else None)
-            
-            # 调用独立模块进行判断
-            if best_version_filter.should_skip(media_info):
-                return  # 命中排除规则，直接返回，不执行原方法
-            
-            # 没有命中，执行原本的逻辑
-            return original_method(*args, **kwargs)
-
-        # 3. 将原方法替换为包装后的方法
-        setattr(self, original_method_name, wrapped_method)
-        logger.info("已成功注入自定义分类过滤补丁")
-
     def init_plugin(self, config: dict = None):
         """解析配置 → 注入 DB/chain 依赖 → 初始化各业务域模块。"""
         self.stop_service()
