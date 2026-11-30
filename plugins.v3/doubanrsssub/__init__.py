@@ -4,32 +4,37 @@
 @Author       : Weidong Zhou
 @Function     : 
 """
-import asyncio
-import json
+
+import re
+import time
 from datetime import datetime
-import pytz
 from typing import Any, Dict, List, Optional, Tuple
 
-from fastapi import Request
-from app import schemas
+from app.schemas.types import EventType, MediaSource, MediaType
+from app.sdk.events import Event, eventmanager
 from app.sdk.logging import logger
 from app.sdk.plugin import _PluginBase
-from app.sdk.config import settings
 from app.utils.http import RequestUtils
+from app.sdk.config import settings
 
+# 引入我们自己的模块
 from .parser import RssParser, EmbyWebhookParser
 from .resolver import DoubanResolver
 from .executor import SubscribeExecutor
 
+__all__ = ["DoubanRssSub"]
+
 class DoubanRssSub(_PluginBase):
-    plugin_name = "豆瓣全季订阅"
-    plugin_desc = "解析豆瓣 RSS 榜单或神医 Webhook 订阅请求，自动识别 TMDB 并完成全季订阅。"
+    """解析豆瓣RSS或神医Webhook，自动识别TMDB并全季订阅。"""
+
+    plugin_name = "豆瓣/神医全季订阅"
+    plugin_desc = "接收神医Webhook订阅请求或解析豆瓣RSS，自动识别TMDB并完成全季订阅。"
     plugin_icon = "https://raw.githubusercontent.com/jxxghp/MoviePilot-Plugins/main/icons/douban.png"
     plugin_version = "1.0.0"
     plugin_author = "Weidong Zhou"
     author_url = "https://github.com/weidongzhou1994"
     plugin_config_prefix = "doubanrsssub_"
-    plugin_order = 20
+    plugin_order = 50
     auth_level = 1
 
     _enabled = False
@@ -38,65 +43,43 @@ class DoubanRssSub(_PluginBase):
     _rss_addrs = []
     _proxy = False
     _onlyonce = False
-    _history = []
+    _history: List[Dict[str, Any]] = []
 
-    def init_plugin(self, config: Dict[str, Any] = None):
+    def init_plugin(self, config: Optional[Dict[str, Any]] = None) -> None:
+        self.stop_service()
         config = config or {}
-        self._enabled = config.get("enabled", False)
-        self._webhook_enabled = config.get("webhook_enabled", False)
+        self._enabled = bool(config.get("enabled"))
+        self._webhook_enabled = bool(config.get("webhook_enabled"))
         self._cron = config.get("cron", "0 8 * * *")
-        self._proxy = config.get("proxy", False)
-        self._onlyonce = config.get("onlyonce", False)
+        self._proxy = bool(config.get("proxy", False))
+        self._onlyonce = bool(config.get("onlyonce", False))
         
         raw_addrs = config.get("rss_addrs", "")
         self._rss_addrs = [line.strip() for line in raw_addrs.split("\n") if line.strip()]
         
-        self._history = self.get_data("history") or []
+        history = self.get_data("history")
+        self._history = history if isinstance(history, list) else []
         
         if self._enabled and self._onlyonce:
             self._onlyonce = False
             self.update_config(self.__get_config())
+            import asyncio
             asyncio.create_task(self.__start_task())
 
     def get_state(self) -> bool:
         return self._enabled
 
+    @staticmethod
+    def get_command() -> List[Dict[str, Any]]:
+        return []
+
     def get_api(self) -> List[Dict[str, Any]]:
-        return [
-            {
-                "path": "/webhook",
-                "endpoint": self.api_receive_webhook,
-                "methods": ["POST"],
-                "summary": "神医专属 Webhook 接收端点"
-            }
-        ]
+        return []
 
-    async def api_receive_webhook(self, request: Request):
-        if not self._enabled or not self._webhook_enabled:
-            return schemas.Response(success=False, message="未启用 Webhook 功能")
-
-        try:
-            form = await request.form()
-            data_str = form.get("data")
-            if not data_str:
-                logger.warning("接收到 Webhook 请求，但缺少 data 字段")
-                return schemas.Response(success=False, message="请求体缺少 data 字段")
-            
-            payload = json.loads(data_str)
-        except Exception as e:
-            logger.error(f"解析神医 Webhook 数据失败: {e}")
-            return schemas.Response(success=False, message="数据解析失败")
-
-        req = EmbyWebhookParser.parse(payload)
-        if not req:
-            return schemas.Response(success=True, message="已忽略非订阅事件")
-
-        logger.info(f"收到专属Webhook订阅请求: {req.title} (用户: {req.username})")
-        asyncio.create_task(self._process_request_task(req, source="Webhook"))
-        return schemas.Response(success=True, message="请求已接收")
-
+    # ==========================================
+    # 极度稳定的配置表单 (没有任何花哨组件)
+    # ==========================================
     def get_form(self) -> Tuple[List[dict], Dict[str, Any]]:
-        webhook_path = "/api/v1/plugin/doubanrsssub/webhook"
         return [
             {
                 "component": "VForm",
@@ -104,179 +87,177 @@ class DoubanRssSub(_PluginBase):
                     {
                         "component": "VRow",
                         "content": [
-                            {"component": "VCol", "props": {"cols": 12, "md": 4}, "content": [
-                                {"component": "VSwitch", "props": {"model": "enabled", "label": "启用插件", "color": "primary"}}
-                            ]},
-                            {"component": "VCol", "props": {"cols": 12, "md": 4}, "content": [
-                                {"component": "VSwitch", "props": {"model": "webhook_enabled", "label": "启用神医专属Webhook", "color": "primary", "hide-details": True}}
-                            ]},
-                            {"component": "VCol", "props": {"cols": 12, "md": 4}, "content": [
-                                {"component": "VSwitch", "props": {"model": "onlyonce", "label": "立即运行一次RSS", "color": "success"}}
-                            ]},
-                        ]
+                            {
+                                "component": "VCol",
+                                "props": {"cols": 12, "md": 3},
+                                "content": [
+                                    {"component": "VSwitch", "props": {"model": "enabled", "label": "启用插件", "color": "primary"}}
+                                ],
+                            },
+                            {
+                                "component": "VCol",
+                                "props": {"cols": 12, "md": 3},
+                                "content": [
+                                    {"component": "VSwitch", "props": {"model": "webhook_enabled", "label": "启用Webhook", "color": "primary"}}
+                                ],
+                            },
+                            {
+                                "component": "VCol",
+                                "props": {"cols": 12, "md": 3},
+                                "content": [
+                                    {"component": "VSwitch", "props": {"model": "onlyonce", "label": "立即运行一次RSS", "color": "success"}}
+                                ],
+                            },
+                            {
+                                "component": "VCol",
+                                "props": {"cols": 12, "md": 3},
+                                "content": [
+                                    {"component": "VSwitch", "props": {"model": "proxy", "label": "使用代理拉取", "color": "info"}}
+                                ],
+                            },
+                        ],
                     },
                     {
                         "component": "VRow",
                         "content": [
-                            {"component": "VCol", "props": {"cols": 12, "md": 6}, "content": [
-                                {"component": "VTextField", "props": {
-                                    "model": "cron", "label": "执行周期 (Cron)", "placeholder": "0 8 * * *",
-                                    "prepend-inner-icon": "mdi-clock-outline"
-                                }}
-                            ]},
-                            {"component": "VCol", "props": {"cols": 12, "md": 6}, "content": [
-                                {"component": "VSwitch", "props": {"model": "proxy", "label": "拉取RSS使用代理", "color": "info", "hide-details": True, "class": "mt-4"}}
-                            ]},
-                        ]
+                            {
+                                "component": "VCol",
+                                "props": {"cols": 12, "md": 12},
+                                "content": [
+                                    {
+                                        "component": "VTextField",
+                                        "props": {"model": "cron", "label": "RSS 定时执行周期 (Cron)", "placeholder": "0 8 * * *"},
+                                    }
+                                ],
+                            }
+                        ],
                     },
                     {
                         "component": "VRow",
                         "content": [
-                            {"component": "VCol", "props": {"cols": 12}, "content": [
-                                {"component": "VTextarea", "props": {
-                                    "model": "rss_addrs", "label": "豆瓣 RSS 地址 (每行一个)", "rows": 6,
-                                    "placeholder": "https://rsshub.app/douban/list/movie_top250",
-                                    "prepend-inner-icon": "mdi-rss"
-                                }}
-                            ]}
-                        ]
+                            {
+                                "component": "VCol",
+                                "props": {"cols": 12},
+                                "content": [
+                                    {
+                                        "component": "VTextarea",
+                                        "props": {"model": "rss_addrs", "label": "豆瓣 RSS 地址 (每行一个)", "rows": 5, "placeholder": "https://rsshub.app/douban/list/movie_top250"},
+                                    }
+                                ],
+                            }
+                        ],
                     },
                     {
                         "component": "VRow",
                         "content": [
-                            {"component": "VCol", "props": {"cols": 12}, "content": [
-                                {"component": "VAlert", "props": {
-                                    "type": "info", "color": "primary", "variant": "tonal", "border": "start", "class": "mb-2",
-                                    "title": "🎯 专属神医 Webhook 地址",
-                                    "text": f"请在 Emby 神医助手的 Webhook 配置中填写以下地址（类型选择 multipart/form-data）：\nhttp://你的MP地址:端口{webhook_path}"
-                                }},
-                                {"component": "VAlert", "props": {
-                                    "type": "warning", "variant": "tonal", "border": "start",
-                                    "text": "使用专属地址可避免与其他插件冲突，且不会收到无关的 Emby 通知，性能更好。"
-                                }}
-                            ]}
-                        ]
-                    }
-                ]
+                            {
+                                "component": "VCol",
+                                "props": {"cols": 12},
+                                "content": [
+                                    {
+                                        "component": "VAlert",
+                                        "props": {
+                                            "type": "info",
+                                            "variant": "tonal",
+                                            "text": "在 Emby 神医助手中配置 Webhook，请求内容类型设为 multipart/form-data，地址填 MoviePilot 的 /api/v1/webhook。",
+                                        },
+                                    }
+                                ],
+                            }
+                        ],
+                    },
+                ],
             }
         ], {
-            "enabled": False, "webhook_enabled": False, "onlyonce": False, "proxy": False, "cron": "0 8 * * *", "rss_addrs": ""
+            "enabled": False,
+            "webhook_enabled": False,
+            "onlyonce": False,
+            "proxy": False,
+            "cron": "0 8 * * *",
+            "rss_addrs": "",
         }
 
+    # ==========================================
+    # 极度稳定的历史页面 (纯 VTable)
+    # ==========================================
     def get_page(self) -> List[dict]:
         if not self._history:
-            return [{"component": "VAlert", "props": {"type": "info", "variant": "tonal", "text": "暂无订阅历史记录", "class": "mt-4"}}]
-
-        total_count = len(self._history)
-        success_count = sum(1 for h in self._history if any(kw in h.get("status", "") for kw in ["成功", "已订阅", "已添加"]))
-        fail_count = total_count - success_count
-        rate = round((success_count / total_count * 100), 1) if total_count else 0
-
-        stat_cards = {
-            "component": "VRow", "props": {"class": "mb-4"}, "content": [
-                {"component": "VCol", "props": {"cols": 12, "md": 4}, "content": [
-                    {"component": "VCard", "props": {"variant": "elevated", "elevation": 4, "class": "bg-primary text-white"}, "content": [
-                        {"component": "VCardItem", "props": {"title": str(total_count), "subtitle": "总处理任务数"}, "content": [
-                            {"component": "template", "props": {"v-slot:prepend"}, "content": [{"component": "VIcon", "props": {"size": "x-large"}, "text": "mdi-database-sync"}]}
-                        ]}
-                    ]}
-                ]},
-                {"component": "VCol", "props": {"cols": 12, "md": 4}, "content": [
-                    {"component": "VCard", "props": {"variant": "elevated", "elevation": 4, "class": "bg-success text-white"}, "content": [
-                        {"component": "VCardItem", "props": {"title": str(success_count), "subtitle": f"成功订阅 (成功率 {rate}%)"}, "content": [
-                            {"component": "template", "props": {"v-slot:prepend"}, "content": [{"component": "VIcon", "props": {"size": "x-large"}, "text": "mdi-check-circle"}]}
-                        ]}
-                    ]}
-                ]},
-                {"component": "VCol", "props": {"cols": 12, "md": 4}, "content": [
-                    {"component": "VCard", "props": {"variant": "elevated", "elevation": 4, "class": "bg-warning text-white"}, "content": [
-                        {"component": "VCardItem", "props": {"title": str(fail_count), "subtitle": "未识别/跳过"}, "content": [
-                            {"component": "template", "props": {"v-slot:prepend"}, "content": [{"component": "VIcon", "props": {"size": "x-large"}, "text": "mdi-alert-circle"}]}
-                        ]}
-                    ]}
-                ]}
+            return [
+                {
+                    "component": "VAlert",
+                    "props": {"type": "info", "variant": "tonal", "text": "暂无事件记录。"},
+                }
             ]
-        }
 
-        grouped_history = {}
-        for h in self._history:
-            date_key = h.get("date", h.get("time", "")[:5])
-            grouped_history.setdefault(date_key, []).append(h)
-
-        sorted_dates = sorted(grouped_history.keys(), reverse=True)
-        panels = []
-        
-        for i, date_str in enumerate(sorted_dates):
-            day_history = grouped_history[date_str]
-            day_history.reverse() 
-            
-            day_success = sum(1 for h in day_history if any(kw in h.get("status", "") for kw in ["成功", "已订阅", "已添加"]))
-            day_fail = len(day_history) - day_success
-
-            list_items = []
-            for h in day_history:
-                status_text = h.get("status", "未知")
-                if any(kw in status_text for kw in ["成功", "已订阅", "已添加"]):
-                    chip_color, icon = "success", "mdi-check"
-                elif any(kw in status_text for kw in ["跳过", "存在"]):
-                    chip_color, icon = "info", "mdi-skip-next-circle-outline"
-                else:
-                    chip_color, icon = "error", "mdi-close"
-                    
-                is_webhook = h.get("source") == "Webhook"
-                source_color = "purple" if is_webhook else "orange"
-                source_text = "神医请求" if is_webhook else "RSS榜单"
-                username = h.get("username", "系统" if not is_webhook else "未知用户")
-
-                list_items.append({
-                    "component": "VListItem", "props": {"class": "border-b-sm"}, "content": [
-                        {"component": "VAvatar", "props": {"color": chip_color, "variant": "tonal", "class": "mr-3"}, "content": [{"component": "VIcon", "text": icon}]},
-                        {"component": "VListItemTitle", "props": {"class": "font-weight-medium"}, "content": [{"component": "span", "text": h.get("title", "")}]},
-                        {"component": "VListItemSubtitle", "props": {"class": "mt-2 d-flex align-center flex-wrap gap-2"}, "content": [
-                            {"component": "VChip", "props": {"size": "x-small", "color": source_color, "variant": "flat"}, "text": source_text},
-                            {"component": "VChip", "props": {"size": "x-small", "color": "grey-darken-1", "variant": "outlined", "prepend-icon": "mdi-account"}, "text": username},
-                            {"component": "span", "props": {"class": "text-caption text-grey ml-2"}, "text": h.get("time", "")}
-                        ]},
-                        {"component": "VListItemAction", "content": [{"component": "VChip", "props": {"color": chip_color, "variant": "tonal"}, "text": status_text}]}
-                    ]
-                })
-
-            panels.append({
-                "component": "VExpansionPanel", "props": {"value": date_str}, "content": [
-                    {"component": "VExpansionPanelTitle", "content": [
-                        {"component": "div", "props": {"class": "d-flex align-center w-100"}, "content": [
-                            {"component": "VIcon", "props": {"class": "mr-2"}, "text": "mdi-calendar"},
-                            {"component": "span", "props": {"class": "text-subtitle-1 font-weight-bold"}, "text": f"{date_str} ({len(day_history)} 条)"},
-                            {"component": "VSpacer"},
-                            {"component": "VChip", "props": {"color": "success", "size": "small", "variant": "text", "class": "mr-2"}, "text": f"成功: {day_success}"},
-                            {"component": "VChip", "props": {"color": "error", "size": "small", "variant": "text"}, "text": f"失败/跳过: {day_fail}"}
-                        ]}
-                    ]},
-                    {"component": "VExpansionPanelText", "props": {"class": "pa-0"}, "content": [
-                        {"component": "VList", "props": {"lines": "two"}, "content": list_items}
-                    ]}
-                ]
+        rows = []
+        for entry in reversed(self._history):
+            rows.append({
+                "component": "tr",
+                "content": [
+                    {"component": "td", "props": {"class": "text-start ps-4"}, "text": str(entry.get("time") or "")},
+                    {"component": "td", "props": {"class": "text-start ps-4"}, "text": str(entry.get("title") or "")},
+                    {"component": "td", "props": {"class": "text-start ps-4"}, "text": str(entry.get("source") or "")},
+                    {"component": "td", "props": {"class": "text-start ps-4"}, "text": str(entry.get("username") or "")},
+                    {"component": "td", "props": {"class": "text-start ps-4"}, "text": str(entry.get("status") or "")},
+                ],
             })
 
-        expanded_dates = [sorted_dates[0]] if sorted_dates else []
-        expansion_panels = {
-            "component": "VExpansionPanels", "props": {"model-value": expanded_dates, "variant": "accordion", "flat": True, "class": "mt-2"}, "content": panels
-        }
-        return [{"component": "div", "content": [stat_cards, expansion_panels]}]
+        return [
+            {
+                "component": "VCard",
+                "props": {"variant": "tonal"},
+                "content": [
+                    {"component": "VCardTitle", "text": "最近处理记录"},
+                    {
+                        "component": "VCardText",
+                        "content": [
+                            {
+                                "component": "VTable",
+                                "props": {"hover": True},
+                                "content": [
+                                    {
+                                        "component": "thead",
+                                        "content": [
+                                            {
+                                                "component": "tr",
+                                                "content": [
+                                                    {"component": "th", "props": {"class": "text-start ps-4"}, "text": "时间"},
+                                                    {"component": "th", "props": {"class": "text-start ps-4"}, "text": "标题"},
+                                                    {"component": "th", "props": {"class": "text-start ps-4"}, "text": "来源"},
+                                                    {"component": "th", "props": {"class": "text-start ps-4"}, "text": "用户"},
+                                                    {"component": "th", "props": {"class": "text-start ps-4"}, "text": "结果"},
+                                                ],
+                                            }
+                                        ],
+                                    },
+                                    {"component": "tbody", "content": rows},
+                                ],
+                            }
+                        ],
+                    },
+                ],
+            }
+        ]
 
+    def stop_service(self) -> None:
+        pass
+
+    # ==========================================
+    # 核心逻辑
+    # ==========================================
     def get_service(self) -> List[Dict[str, Any]]:
         if self._enabled and self._cron:
             return [{"id": "DoubanRssSub", "name": "豆瓣RSS全季订阅", "trigger": self._cron, "func": self.__start_task, "kwargs": {}}]
         return []
 
-    def stop_service(self):
-        pass
-
     def __get_config(self):
         return {
-            "enabled": self._enabled, "webhook_enabled": self._webhook_enabled, 
-            "cron": self._cron, "onlyonce": self._onlyonce,
-            "proxy": self._proxy, "rss_addrs": "\n".join(self._rss_addrs)
+            "enabled": self._enabled, 
+            "webhook_enabled": self._webhook_enabled, 
+            "cron": self._cron, 
+            "onlyonce": self._onlyonce,
+            "proxy": self._proxy, 
+            "rss_addrs": "\n".join(self._rss_addrs)
         }
 
     async def __start_task(self):
@@ -285,41 +266,62 @@ class DoubanRssSub(_PluginBase):
         logger.info("开始执行豆瓣 RSS 订阅任务")
         
         for addr in self._rss_addrs:
-            # 对每个 RSS 单独做 try 保护，防止一个挂了影响全部
             try:
-                logger.info(f"正在拉取 RSS: {addr}")
                 res = RequestUtils(proxies=settings.PROXY if self._proxy else None).get_res(addr)
                 if not res: 
-                    logger.warning(f"RSS 拉取失败或为空: {addr}")
                     continue
                 
                 requests = RssParser.parse(res.text)
                 for req in requests:
-                    await self._process_request_task(req, source="RSS")
+                    await self._process_request_task(req, source="RSS榜单")
             except Exception as e:
                 logger.error(f"处理 RSS 地址 {addr} 时发生异常: {e}")
 
+    @eventmanager.register(EventType.WebhookMessage)
+    async def on_webhook(self, event: Event) -> None:
+        """处理媒体服务器 Webhook 并筛选 library.subscribe 事件。"""
+        if not self._enabled or not self._webhook_enabled:
+            return
+
+        info = getattr(event, "event_data", None)
+        raw = getattr(info, "json_object", None) or {}
+        if not isinstance(raw, dict):
+            return
+        
+        # 利用我们写好的 EmbyWebhookParser 解析
+        req = EmbyWebhookParser.parse(raw)
+        if not req:
+            return
+
+        logger.info(f"收到专属Webhook订阅请求: {req.title} (用户: {req.username})")
+        import asyncio
+        asyncio.create_task(self._process_request_task(req, source="神医请求"))
+
     async def _process_request_task(self, req, source: str):
+        """统一的处理流：识别 -> 执行 -> 记历史"""
         resolver = DoubanResolver()
         executor = SubscribeExecutor()
         try:
             tmdbinfo = resolver.resolve(req)
             status = await executor.execute(tmdbinfo, req)
-            self.__save_history(req, source, status)
+            self._record_event(req, source, status)
             logger.info(f"[{source}] {req.title} 处理完成: {status}")
         except Exception as e:
             logger.error(f"处理 {req.title} 异常: {e}")
-            self.__save_history(req, source, f"异常: {str(e)}")
+            self._record_event(req, source, f"异常: {str(e)}")
 
-    def __save_history(self, req, source, status):
-        now = datetime.now(pytz.timezone(settings.TZ))
-        self._history.append({
-            "date": now.strftime("%Y-%m-%d"),
-            "time": now.strftime("%m-%d %H:%M"),
+    def _record_event(self, req, source: str, status: str) -> None:
+        """记录历史"""
+        entry = {
+            "time": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
             "title": getattr(req, 'title', '未知'),
             "source": source,
             "username": getattr(req, 'username', '未知用户'),
-            "status": status
-        })
-        self._history = self._history[-500:]
-        self.save_data("history", self._history)
+            "status": status,
+        }
+        self._history.append(entry)
+        self._history = self._history[-100:]
+        try:
+            self.save_data("history", self._history)
+        except Exception as error:
+            logger.error(f"保存历史记录失败：{error}")
