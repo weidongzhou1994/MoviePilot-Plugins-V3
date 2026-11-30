@@ -5,79 +5,86 @@
 @Function     : 
 """
 
-from typing import Any, Dict, List, Optional, Tuple
-from app.sdk.plugin import _PluginBase
-from app.sdk.logging import logger
+from typing import Any
 
-class DoubanRssSub(_PluginBase):
-    # ========== 插件元数据（必须） ==========
-    plugin_name = "豆瓣/神医全季订阅"
-    plugin_desc = "第二步：验证符合V3规范的最小骨架"
-    plugin_icon = "https://raw.githubusercontent.com/jxxghp/MoviePilot-Plugins/main/icons/douban.png"
-    plugin_version = "0.0.3"
-    plugin_author = "Weidong Zhou"
-    author_url = "https://github.com/weidongzhou1994"
-    plugin_config_prefix = "doubanrsssub_"
+from app.sdk.plugin import _PluginBase
+
+
+class MyPlugin(_PluginBase):
+    """演示 V3 插件的最小生命周期和页面接口。"""
+
+    plugin_name = "我的插件"
+    plugin_desc = "一个最小可运行的 MoviePilot V3 插件。"
+    plugin_icon = "Moviepilot_A.png"
+    plugin_version = "1.0.0"
+    plugin_author = "your-name"
+    author_url = "https://github.com/your-name"
+    plugin_config_prefix = "myplugin_"
     plugin_order = 50
     auth_level = 1
 
     _enabled = False
+    _message = "Hello MoviePilot"
 
-    def init_plugin(self, config: Optional[Dict[str, Any]] = None) -> None:
-        """读取配置并初始化插件状态。"""
+    def init_plugin(self, config: dict | None = None) -> None:
+        """读取配置并建立本次运行所需状态。"""
         config = config or {}
         self._enabled = bool(config.get("enabled"))
-        logger.info(f"DoubanRssSub 初始化，启用状态: {self._enabled}")
+        self._message = str(config.get("message") or "Hello MoviePilot")
 
     def get_state(self) -> bool:
-        """返回插件是否启用。"""
+        """返回插件当前是否启用。"""
         return self._enabled
 
-    # ========== 以下两个方法是V3强制要求实现的 ==========
-    def get_api(self) -> List[Dict[str, Any]]:
-        """返回动态 API 声明；没有则返回空列表。"""
-        return []
-
     @staticmethod
-    def get_command() -> List[Dict[str, Any]]:
-        """返回远程命令声明；没有则返回空列表。"""
+    def get_command() -> list[dict[str, Any]]:
+        """当前插件不注册远程命令。"""
         return []
 
-    def get_form(self) -> Tuple[List[dict], Dict[str, Any]]:
-        """返回配置页面 JSON 和默认配置模型。"""
+    def get_api(self) -> list[dict[str, Any]]:
+        """当前插件不注册后端 API。"""
+        return []
+
+    def get_form(self) -> tuple[list[dict], dict[str, Any]]:
+        """返回配置页面和默认配置。"""
         return [
             {
                 "component": "VForm",
                 "content": [
                     {
-                        "component": "VRow",
-                        "content": [
-                            {
-                                "component": "VCol",
-                                "props": {"cols": 12},
-                                "content": [
-                                    {
-                                        "component": "VSwitch",
-                                        "props": {
-                                            "model": "enabled",
-                                            "label": "启用插件（第二步测试）",
-                                            "color": "primary"
-                                        }
-                                    }
-                                ]
-                            }
-                        ]
-                    }
-                ]
+                        "component": "VSwitch",
+                        "props": {
+                            "model": "enabled",
+                            "label": "启用插件",
+                        },
+                    },
+                    {
+                        "component": "VTextField",
+                        "props": {
+                            "model": "message",
+                            "label": "展示文本",
+                        },
+                    },
+                ],
             }
-        ], {"enabled": False}
+        ], {
+            "enabled": False,
+            "message": "Hello MoviePilot",
+        }
 
-    def get_page(self) -> List[dict]:
-        """返回详情页面 JSON。"""
+    def get_page(self) -> list[dict]:
+        """返回插件详情页。"""
         return [
-            {"component": "div", "props": {"class": "text-center pa-4"}, "text": "插件详情页加载成功！"}
+            {
+                "component": "VAlert",
+                "props": {
+                    "type": "info",
+                    "variant": "tonal",
+                    "text": self._message,
+                },
+            }
         ]
 
     def stop_service(self) -> None:
-        """停止插件后台服务。"""
-        pass
+        """释放插件创建的后台资源。"""
+        self._enabled = False
