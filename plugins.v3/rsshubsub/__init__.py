@@ -1,6 +1,6 @@
 """
 @Date         : 2026-11-30
-@LastEditTime : 2026-11-30
+@LastEditTime : 2026-12-01
 @Author       : Weidong Zhou
 @Function     : 
 """
@@ -10,16 +10,16 @@ from typing import Any
 from app.sdk.plugin import _PluginBase
 
 
-class DoubanRssSub(_PluginBase):
+class RssHubSub(_PluginBase):
     """演示 V3 插件的最小生命周期和页面接口。"""
 
     plugin_name = "豆瓣/神医全季订阅"
     plugin_desc = "解析豆瓣 RSS 榜单或神医 Webhook 订阅请求，自动识别 TMDB 并完成全季订阅。"
     plugin_icon = "Moviepilot_A.png"
-    plugin_version = "0.0.5"
+    plugin_version = "0.0.1"
     plugin_author = "your-name"
     author_url = "https://github.com/your-name"
-    plugin_config_prefix = "doubanrsssub_"
+    plugin_config_prefix = "rsshubsub_"
     plugin_order = 50
     auth_level = 1
 
