@@ -14,21 +14,17 @@ import asyncio
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
 
-from app.chain.subscribe import SubscribeChain
-from app.schemas.types import EventType, MediaSource, MediaType
+# 修复日志里的警告：使用 V3 规范的 network 模块
+from app.sdk.network import RequestUtils
+from app.schemas.types import EventType
 from app.sdk.events import Event, eventmanager
 from app.sdk.logging import logger
 from app.sdk.plugin import _PluginBase
-from app.utils.http import RequestUtils
 
-# 引入我们之前写好的子模块（如果这里报错，说明子模块代码有问题）
-try:
-    from .parser import RssParser, EmbyWebhookParser
-    from .resolver import DoubanResolver
-    from .executor import SubscribeExecutor
-except ImportError as e:
-    logger.error(f"RssHubSub 子模块导入失败，请检查 parser/resolver/executor 文件: {e}")
-
+# 引入我们自己的业务模块
+from .parser import RssParser, EmbyWebhookParser
+from .resolver import DoubanResolver
+from .executor import SubscribeExecutor
 
 class RssHubSub(_PluginBase):
     """RSSHub 及 Webhook 订阅插件。"""
@@ -36,7 +32,7 @@ class RssHubSub(_PluginBase):
     plugin_name = "RssHub 订阅"
     plugin_desc = "解析 RssHub RSS 榜单或 Webhook 订阅请求，自动识别 TMDB 并完成全季订阅。"
     plugin_icon = "https://raw.githubusercontent.com/jxxghp/MoviePilot-Plugins/main/icons/douban.png"
-    plugin_version = "0.0.3"
+    plugin_version = "0.0.4"  # 版本号升级
     plugin_author = "Weidong Zhou"
     author_url = "https://github.com/weidongzhou1994"
     plugin_config_prefix = "rsshubsub_"
@@ -73,7 +69,6 @@ class RssHubSub(_PluginBase):
             asyncio.create_task(self.__start_task())
 
     def get_state(self) -> bool:
-        """返回插件当前是否启用。"""
         return self._enabled
 
     @staticmethod
@@ -91,7 +86,6 @@ class RssHubSub(_PluginBase):
             {
                 "component": "VForm",
                 "content": [
-                    # 顶部开关
                     {
                         "component": "VRow",
                         "content": [
@@ -101,7 +95,6 @@ class RssHubSub(_PluginBase):
                             {"component": "VCol", "props": {"cols": 12, "md": 3}, "content": [{"component": "VSwitch", "props": {"model": "proxy", "label": "使用代理"}}]},
                         ],
                     },
-                    # 定时周期
                     {
                         "component": "VRow",
                         "content": [
@@ -110,7 +103,6 @@ class RssHubSub(_PluginBase):
                             ]}
                         ],
                     },
-                    # RSS 输入
                     {
                         "component": "VRow",
                         "content": [
@@ -119,7 +111,6 @@ class RssHubSub(_PluginBase):
                             ]}
                         ],
                     },
-                    # 底部提示
                     {
                         "component": "VRow",
                         "content": [
@@ -131,26 +122,48 @@ class RssHubSub(_PluginBase):
                 ],
             }
         ], {
-            "enabled": False,
-            "webhook_enabled": False,
-            "onlyonce": False,
-            "proxy": False,
-            "cron": "0 8 * * *",
-            "rss_addrs": "",
+            "enabled": False, "webhook_enabled": False, "onlyonce": False, "proxy": False, "cron": "0 8 * * *", "rss_addrs": "",
         }
 
     def get_page(self) -> List[dict]:
-        """返回插件详情页。目前只显示一个简单的测试文本。"""
-        return [
-            {
-                "component": "VAlert",
-                "props": {
-                    "type": "success",
-                    "variant": "tonal",
-                    "text": f"配置界面已加载！目前插件状态：{'已启用' if self._enabled else '未启用'}。等待下一步接入业务逻辑。",
-                },
-            }
-        ]
+        """返回插件详情页。展现历史记录表格。"""
+        if not self._history:
+            return [{"component": "VAlert", "props": {"type": "info", "variant": "tonal", "text": "暂无订阅历史记录"}}]
+
+        rows = []
+        for entry in reversed(self._history):
+            rows.append({
+                "component": "tr",
+                "content": [
+                    {"component": "td", "props": {"class": "text-start ps-4"}, "text": str(entry.get("time") or "")},
+                    {"component": "td", "props": {"class": "text-start ps-4"}, "text": str(entry.get("title") or "")},
+                    {"component": "td", "props": {"class": "text-start ps-4"}, "text": str(entry.get("source") or "")},
+                    {"component": "td", "props": {"class": "text-start ps-4"}, "text": str(entry.get("username") or "")},
+                    {"component": "td", "props": {"class": "text-start ps-4"}, "text": str(entry.get("status") or "")},
+                ],
+            })
+
+        return [{
+            "component": "VCard",
+            "props": {"variant": "tonal"},
+            "content": [
+                {"component": "VCardTitle", "text": "最近处理记录"},
+                {"component": "VCardText", "content": [{
+                    "component": "VTable",
+                    "props": {"hover": True},
+                    "content": [
+                        {"component": "thead", "content": [{"component": "tr", "content": [
+                            {"component": "th", "props": {"class": "text-start ps-4"}, "text": "时间"}, 
+                            {"component": "th", "props": {"class": "text-start ps-4"}, "text": "标题"}, 
+                            {"component": "th", "props": {"class": "text-start ps-4"}, "text": "来源"}, 
+                            {"component": "th", "props": {"class": "text-start ps-4"}, "text": "用户"}, 
+                            {"component": "th", "props": {"class": "text-start ps-4"}, "text": "结果"}
+                        ]}]},
+                        {"component": "tbody", "content": rows},
+                    ],
+                }]},
+            ],
+        }]
 
     def stop_service(self) -> None:
         pass
@@ -162,7 +175,6 @@ class RssHubSub(_PluginBase):
         return []
 
     def __get_config(self):
-        """保存配置。"""
         return {
             "enabled": self._enabled, 
             "webhook_enabled": self._webhook_enabled, 
@@ -172,9 +184,80 @@ class RssHubSub(_PluginBase):
             "rss_addrs": "\n".join(self._rss_addrs)
         }
 
+    # ==========================================
+    # 核心业务逻辑
+    # ==========================================
     async def __start_task(self):
-        """定时任务入口。"""
+        """RSS 定时任务入口。"""
         if not self._rss_addrs: 
             return
         logger.info("RssHubSub 开始执行 RSS 订阅任务...")
-        # 此处暂时留空，下一步接入
+        
+        for addr in self._rss_addrs:
+            try:
+                proxies = None
+                if self._proxy:
+                    from app.sdk.config import settings
+                    proxies = settings.PROXY
+                
+                # 使用 V3 的 RequestUtils 拉取
+                res = RequestUtils(proxies=proxies).get_res(addr)
+                if not res:
+                    logger.warning(f"RSS 拉取失败或为空: {addr}")
+                    continue
+                
+                requests = RssParser.parse(res.text)
+                for req in requests:
+                    await self._process_request_task(req, source="RSS榜单")
+            except Exception as e:
+                logger.error(f"处理 RSS 地址 {addr} 时发生异常: {e}")
+
+    @eventmanager.register(EventType.WebhookMessage)
+    async def on_webhook(self, event: Event) -> None:
+        """神医 Webhook 接收逻辑。"""
+        if not self._enabled or not self._webhook_enabled:
+            return
+
+        info = getattr(event, "event_data", None)
+        raw = getattr(info, "json_object", None) or {}
+        if not isinstance(raw, dict):
+            return
+        
+        req = EmbyWebhookParser.parse(raw)
+        if not req:
+            return
+
+        logger.info(f"收到专属Webhook订阅请求: {req.title} (用户: {req.username})")
+        asyncio.create_task(self._process_request_task(req, source="神医请求"))
+
+    async def _process_request_task(self, req, source: str):
+        """统一的处理流：识别 -> 执行 -> 记历史"""
+        resolver = DoubanResolver()
+        executor = SubscribeExecutor()
+        try:
+            # 1. 识别
+            tmdbinfo = resolver.resolve(req)
+            # 2. 执行
+            status = await executor.execute(tmdbinfo, req)
+            # 3. 记录
+            self._record_event(req, source, status)
+            logger.info(f"[{source}] {req.title} 处理完成: {status}")
+        except Exception as e:
+            logger.error(f"处理 {req.title} 异常: {e}")
+            self._record_event(req, source, f"异常: {str(e)}")
+
+    def _record_event(self, req, source: str, status: str) -> None:
+        """记录历史"""
+        entry = {
+            "time": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            "title": getattr(req, 'title', '未知'),
+            "source": source,
+            "username": getattr(req, 'username', '未知用户'),
+            "status": status,
+        }
+        self._history.append(entry)
+        self._history = self._history[-100:]
+        try:
+            self.save_data("history", self._history)
+        except Exception as error:
+            logger.error(f"保存历史记录失败：{error}")
