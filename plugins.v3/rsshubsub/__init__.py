@@ -12,11 +12,10 @@ from app.sdk.plugin import _PluginBase
 
 class RssHubSub(_PluginBase):
     """演示 V3 插件的最小生命周期和页面接口。"""
-
-    plugin_name = "豆瓣/神医全季订阅"
-    plugin_desc = "解析豆瓣 RSS 榜单或神医 Webhook 订阅请求，自动识别 TMDB 并完成全季订阅。"
+    plugin_name = "RssHub 订阅"
+    plugin_desc = "解析 RssHub RSS 榜单或 Webhook 订阅请求，自动识别 TMDB 并完成全季订阅。"
     plugin_icon = "Moviepilot_A.png"
-    plugin_version = "0.0.1"
+    plugin_version = "0.0.2"
     plugin_author = "your-name"
     author_url = "https://github.com/your-name"
     plugin_config_prefix = "rsshubsub_"
