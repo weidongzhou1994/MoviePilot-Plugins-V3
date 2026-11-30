@@ -24,7 +24,7 @@ from .executor import SubscribeExecutor
 class DoubanRssSub(_PluginBase):
     plugin_name = "豆瓣全季订阅"
     plugin_desc = "解析豆瓣 RSS 榜单或神医 Webhook 订阅请求，自动识别 TMDB 并完成全季订阅。"
-    plugin_icon = "https://raw.githubusercontent.com/jxxghp/MoviePilot/main/app/plugins/doubanrankplus/logo.png"
+    plugin_icon = "https://raw.githubusercontent.com/jxxghp/MoviePilot-Plugins/main/icons/douban.png"
     plugin_version = "1.0.0"
     plugin_author = "Weidong Zhou"
     author_url = "https://github.com/weidongzhou1994"

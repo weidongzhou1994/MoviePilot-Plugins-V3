@@ -21,7 +21,7 @@ class SubscribeAssistantEnhanced(_PluginBase):
         apply_all_patches(self)
 ```
 
-## 订阅规则自动贴冲
+## 订阅规则自动填充
 粘贴 custom_best_version_patch.py 文件
 新增如下代码
 
