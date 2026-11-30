@@ -61,9 +61,6 @@ class DoubanRssSub(_PluginBase):
     def get_state(self) -> bool:
         return self._enabled
 
-    # ==========================================
-    # 专属 Webhook API 路由注册
-    # ==========================================
     def get_api(self) -> List[Dict[str, Any]]:
         return [
             {
@@ -75,15 +72,14 @@ class DoubanRssSub(_PluginBase):
         ]
 
     async def api_receive_webhook(self, request: Request):
-        """专属 Webhook 接收处理"""
         if not self._enabled or not self._webhook_enabled:
             return schemas.Response(success=False, message="未启用 Webhook 功能")
 
         try:
-            # 获取 multipart/form-data 中的 data 字段
             form = await request.form()
             data_str = form.get("data")
             if not data_str:
+                logger.warning("接收到 Webhook 请求，但缺少 data 字段")
                 return schemas.Response(success=False, message="请求体缺少 data 字段")
             
             payload = json.loads(data_str)
@@ -96,24 +92,15 @@ class DoubanRssSub(_PluginBase):
             return schemas.Response(success=True, message="已忽略非订阅事件")
 
         logger.info(f"收到专属Webhook订阅请求: {req.title} (用户: {req.username})")
-        
-        # 异步处理，立刻返回 200 OK 给 Emby，避免超时
         asyncio.create_task(self._process_request_task(req, source="Webhook"))
-        
         return schemas.Response(success=True, message="请求已接收")
 
-    # ==========================================
-    # 配置页面 UI (VForm)
-    # ==========================================
     def get_form(self) -> Tuple[List[dict], Dict[str, Any]]:
-        # 【修复 1】避免使用不稳定的 settings.API_URL，直接给用户相对路径提示
         webhook_path = "/api/v1/plugin/doubanrsssub/webhook"
-
         return [
             {
                 "component": "VForm",
                 "content": [
-                    # 顶部开关区
                     {
                         "component": "VRow",
                         "content": [
@@ -128,7 +115,6 @@ class DoubanRssSub(_PluginBase):
                             ]},
                         ]
                     },
-                    # 参数设置区
                     {
                         "component": "VRow",
                         "content": [
@@ -143,7 +129,6 @@ class DoubanRssSub(_PluginBase):
                             ]},
                         ]
                     },
-                    # RSS 输入区
                     {
                         "component": "VRow",
                         "content": [
@@ -156,13 +141,11 @@ class DoubanRssSub(_PluginBase):
                             ]}
                         ]
                     },
-                    # 底部提示
                     {
                         "component": "VRow",
                         "content": [
                             {"component": "VCol", "props": {"cols": 12}, "content": [
                                 {"component": "VAlert", "props": {
-                                    # 【修复 2】将 type 改为合规的 info，用 color 属性来上色
                                     "type": "info", "color": "primary", "variant": "tonal", "border": "start", "class": "mb-2",
                                     "title": "🎯 专属神医 Webhook 地址",
                                     "text": f"请在 Emby 神医助手的 Webhook 配置中填写以下地址（类型选择 multipart/form-data）：\nhttp://你的MP地址:端口{webhook_path}"
@@ -180,13 +163,7 @@ class DoubanRssSub(_PluginBase):
             "enabled": False, "webhook_enabled": False, "onlyonce": False, "proxy": False, "cron": "0 8 * * *", "rss_addrs": ""
         }
 
-    # ==========================================
-    # 历史详情页 UI 
-    # ==========================================
     def get_page(self) -> List[dict]:
-        # 和之前一样，此处省略重复的 UI 代码，你直接保留之前的 get_page 和 __save_history 即可
-        # 唯一区别：之前的 _process_request 改成了 _process_request_task
-        
         if not self._history:
             return [{"component": "VAlert", "props": {"type": "info", "variant": "tonal", "text": "暂无订阅历史记录", "class": "mt-4"}}]
 
@@ -287,9 +264,6 @@ class DoubanRssSub(_PluginBase):
         }
         return [{"component": "div", "content": [stat_cards, expansion_panels]}]
 
-    # ==========================================
-    # 核心逻辑
-    # ==========================================
     def get_service(self) -> List[Dict[str, Any]]:
         if self._enabled and self._cron:
             return [{"id": "DoubanRssSub", "name": "豆瓣RSS全季订阅", "trigger": self._cron, "func": self.__start_task, "kwargs": {}}]
@@ -306,21 +280,26 @@ class DoubanRssSub(_PluginBase):
         }
 
     async def __start_task(self):
-        if not self._rss_addrs: return
+        if not self._rss_addrs: 
+            return
         logger.info("开始执行豆瓣 RSS 订阅任务")
+        
         for addr in self._rss_addrs:
+            # 对每个 RSS 单独做 try 保护，防止一个挂了影响全部
             try:
+                logger.info(f"正在拉取 RSS: {addr}")
                 res = RequestUtils(proxies=settings.PROXY if self._proxy else None).get_res(addr)
-                if not res: continue
+                if not res: 
+                    logger.warning(f"RSS 拉取失败或为空: {addr}")
+                    continue
                 
                 requests = RssParser.parse(res.text)
                 for req in requests:
                     await self._process_request_task(req, source="RSS")
             except Exception as e:
-                logger.error(f"处理 RSS {addr} 出错: {e}")
+                logger.error(f"处理 RSS 地址 {addr} 时发生异常: {e}")
 
     async def _process_request_task(self, req, source: str):
-        """统一的处理流：识别 -> 执行 -> 记历史 (独立任务)"""
         resolver = DoubanResolver()
         executor = SubscribeExecutor()
         try:
