@@ -46,12 +46,13 @@
     "name": "豆瓣/神医全季订阅",
     "description": "解析豆瓣 RSS 榜单或神医 Webhook 订阅请求，自动识别 TMDB 并完成全季订阅。",
     "labels": "订阅",
-    "version": "0.0.2",
+    "version": "0.0.3",
     "icon": "https://raw.githubusercontent.com/jxxghp/MoviePilot-Plugins/main/icons/douban.png",
     "author": "Weidong Zhou",
     "level": 1,
     "system_version": ">=3.0.0",
     "history": {
+      "v0.0.3": "修复了插件在某些情况下的兼容性问题，优化了 TMDB 识别的准确性。",
       "v0.0.2": "初始版本。支持豆瓣 RSS 榜单解析与神医专属 Webhook 端点接收；支持 TMDB 多级识别、全季循环订阅；提供按日期折叠的仪表盘历史统计与身份区分。",
       "v0.0.1": "初始版本。支持豆瓣 RSS 榜单解析与神医专属 Webhook 端点接收；支持 TMDB 多级识别、全季循环订阅；提供按日期折叠的仪表盘历史统计与身份区分。"
     },

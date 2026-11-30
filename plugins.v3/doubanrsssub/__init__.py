@@ -14,7 +14,7 @@ class DoubanRssSub(_PluginBase):
     plugin_name = "豆瓣/神医全季订阅"
     plugin_desc = "第二步：验证符合V3规范的最小骨架"
     plugin_icon = "https://raw.githubusercontent.com/jxxghp/MoviePilot-Plugins/main/icons/douban.png"
-    plugin_version = "0.0.2"
+    plugin_version = "0.0.3"
     plugin_author = "Weidong Zhou"
     author_url = "https://github.com/weidongzhou1994"
     plugin_config_prefix = "doubanrsssub_"
