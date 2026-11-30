@@ -4,6 +4,7 @@
 @Author       : Weidong Zhou
 @Function     : 
 """
+
 import asyncio
 import threading
 import json
@@ -14,8 +15,7 @@ from fastapi import Request
 from apscheduler.triggers.cron import CronTrigger
 from app import schemas
 from app.sdk.network import RequestUtils
-from app.schemas.types import EventType
-from app.sdk.events import Event, eventmanager
+from app.sdk.events import eventmanager
 from app.sdk.logging import logger
 from app.sdk.plugin import _PluginBase
 
@@ -25,18 +25,21 @@ try:
     from .resolver import DoubanResolver
     from .executor import SubscribeExecutor
 except ImportError as e:
-    logger.error(f"DoubanRssSub 子模块导入失败: {e}")
+    logger.error(f"RssHubSub 子模块导入失败: {e}")
 
-class DoubanRssSub(_PluginBase):
+class RssHubSub(_PluginBase):
     """豆瓣/神医全季订阅插件。"""
     
+    # 这里只改 UI 上显示的名字
     plugin_name = "豆瓣/神医全季订阅"
     plugin_desc = "解析豆瓣 RSS 榜单或神医 Webhook 订阅请求，自动识别 TMDB 并完成全季订阅。"
     plugin_icon = "https://raw.githubusercontent.com/jxxghp/MoviePilot-Plugins/main/icons/douban.png"
     plugin_version = "0.0.6"
     plugin_author = "Weidong Zhou"
     author_url = "https://github.com/weidongzhou1994"
-    plugin_config_prefix = "doubanrsssub_"
+    
+    # 保持和文件夹 rsshubsub 绝对一致
+    plugin_config_prefix = "rsshubsub_"
     plugin_order = 50
     auth_level = 1
 
@@ -63,6 +66,7 @@ class DoubanRssSub(_PluginBase):
         history = self.get_data("history")
         self._history = history if isinstance(history, list) else []
         
+        # 完美解决 no running event loop 的线程方案
         if self._enabled and self._onlyonce:
             self._onlyonce = False
             self.update_config(self.__get_config())
@@ -89,17 +93,14 @@ class DoubanRssSub(_PluginBase):
         ]
 
     async def api_receive_webhook(self, request: Request):
-        """专属 Webhook 处理逻辑"""
         if not self._enabled or not self._webhook_enabled:
-            return schemas.Response(success=False, message="未启用 Webhook")
+            return schemas.Response(success=False, message="Webhook 未启用")
 
         try:
-            # 解析 multipart/form-data 里的 data 字段
             form = await request.form()
             data_str = form.get("data")
             if not data_str:
-                return schemas.Response(success=False, message="缺少 data 字段")
-            
+                return schemas.Response(success=False, message="请求体缺少 data 字段")
             payload = json.loads(data_str)
         except Exception as e:
             logger.error(f"解析 Webhook 数据失败: {e}")
@@ -110,14 +111,12 @@ class DoubanRssSub(_PluginBase):
             return schemas.Response(success=True, message="已忽略非订阅事件")
 
         logger.info(f"收到专属Webhook订阅请求: {req.title} (用户: {req.username})")
-        # 扔进后台异步执行
         asyncio.create_task(self._process_request_task(req, source="神医请求"))
-        
         return schemas.Response(success=True, message="请求已接收")
 
     def get_form(self) -> Tuple[List[dict], Dict[str, Any]]:
-        webhook_path = "/api/v1/plugin/doubanrsssub/webhook"
-
+        # 注意这里的专属路径也是 rsshubsub
+        webhook_path = "/api/v1/plugin/rsshubsub/webhook"
         return [
             {
                 "component": "VForm",
@@ -151,7 +150,7 @@ class DoubanRssSub(_PluginBase):
                         "component": "VRow",
                         "content": [
                             {"component": "VCol", "props": {"cols": 12}, "content": [
-                                {"component": "VAlert", "props": {"type": "info", "variant": "tonal", "title": "专属 Webhook 地址", "text": f"请在 Emby 中填写: http://你的MP地址:端口{webhook_path}"}}
+                                {"component": "VAlert", "props": {"type": "info", "variant": "tonal", "title": "专属 Webhook 地址 (无需 Token)", "text": f"请在 Emby 中填写: http://你的MP地址:端口{webhook_path}"}}
                             ]}
                         ],
                     }
@@ -164,7 +163,6 @@ class DoubanRssSub(_PluginBase):
     def get_page(self) -> List[dict]:
         if not self._history:
             return [{"component": "VAlert", "props": {"type": "info", "variant": "tonal", "text": "暂无订阅历史记录"}}]
-
         rows = []
         for entry in reversed(self._history):
             rows.append({
@@ -177,7 +175,6 @@ class DoubanRssSub(_PluginBase):
                     {"component": "td", "props": {"class": "text-start ps-4"}, "text": str(entry.get("status") or "")},
                 ],
             })
-
         return [{
             "component": "VCard",
             "props": {"variant": "tonal"},
@@ -206,7 +203,7 @@ class DoubanRssSub(_PluginBase):
     def get_service(self) -> List[Dict[str, Any]]:
         if self._enabled and self._cron:
             return [{
-                "id": "DoubanRssSub", 
+                "id": "RssHubSub", # 保持和类名/文件夹对齐
                 "name": "豆瓣全季订阅", 
                 "trigger": CronTrigger.from_crontab(self._cron),
                 "func": self.__start_task, 
@@ -227,8 +224,7 @@ class DoubanRssSub(_PluginBase):
     async def __start_task(self):
         if not self._rss_addrs: 
             return
-        logger.info("DoubanRssSub 开始执行 RSS 订阅任务...")
-        
+        logger.info("RssHubSub 开始执行 RSS 订阅任务...")
         for addr in self._rss_addrs:
             try:
                 proxies = None
