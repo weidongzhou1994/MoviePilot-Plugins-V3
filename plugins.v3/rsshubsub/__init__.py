@@ -1,21 +1,18 @@
 """
-@Date         : 2026-11-30
-@LastEditTime : 2026-12-01
+@Date         : 2026-12-01
 @Author       : Weidong Zhou
-@Function     : 
+@Function     : 豆瓣/神医全季订阅插件 (全局 Webhook 版)
 """
 
 import asyncio
 import threading
-import json
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
 
-from fastapi import Request
 from apscheduler.triggers.cron import CronTrigger
-from app import schemas
 from app.sdk.network import RequestUtils
-from app.sdk.events import eventmanager
+from app.sdk.events import eventmanager, Event
+from app.schemas.types import EventType
 from app.sdk.logging import logger
 from app.sdk.plugin import _PluginBase
 
@@ -30,21 +27,20 @@ except ImportError as e:
 class RssHubSub(_PluginBase):
     """豆瓣/神医全季订阅插件。"""
     
-    # 这里只改 UI 上显示的名字
     plugin_name = "豆瓣/神医全季订阅"
     plugin_desc = "解析豆瓣 RSS 榜单或神医 Webhook 订阅请求，自动识别 TMDB 并完成全季订阅。"
     plugin_icon = "https://raw.githubusercontent.com/jxxghp/MoviePilot-Plugins/main/icons/douban.png"
-    plugin_version = "0.0.6"
+    plugin_version = "0.0.7"
     plugin_author = "Weidong Zhou"
     author_url = "https://github.com/weidongzhou1994"
     
-    # 保持和文件夹 rsshubsub 绝对一致
     plugin_config_prefix = "rsshubsub_"
     plugin_order = 50
     auth_level = 1
 
     _enabled = False
     _webhook_enabled = False
+    _message = True
     _cron = ""
     _rss_addrs = []
     _proxy = False
@@ -56,6 +52,7 @@ class RssHubSub(_PluginBase):
         config = config or {}
         self._enabled = bool(config.get("enabled"))
         self._webhook_enabled = bool(config.get("webhook_enabled"))
+        self._message = bool(config.get("message", True))
         self._cron = config.get("cron", "0 8 * * *")
         self._proxy = bool(config.get("proxy", False))
         self._onlyonce = bool(config.get("onlyonce", False))
@@ -66,7 +63,6 @@ class RssHubSub(_PluginBase):
         history = self.get_data("history")
         self._history = history if isinstance(history, list) else []
         
-        # 完美解决 no running event loop 的线程方案
         if self._enabled and self._onlyonce:
             self._onlyonce = False
             self.update_config(self.__get_config())
@@ -79,44 +75,11 @@ class RssHubSub(_PluginBase):
     def get_command() -> List[Dict[str, Any]]:
         return []
 
-    # ==========================================
-    # 注册专属 Webhook 路由
-    # ==========================================
+    # 不需要专属路由了，直接返回空
     def get_api(self) -> List[Dict[str, Any]]:
-        return [
-            {
-                "path": "/webhook",
-                "endpoint": self.api_receive_webhook,
-                "methods": ["POST"],
-                "summary": "专属 Webhook 接收端点"
-            }
-        ]
-
-    async def api_receive_webhook(self, request: Request):
-        if not self._enabled or not self._webhook_enabled:
-            return schemas.Response(success=False, message="Webhook 未启用")
-
-        try:
-            form = await request.form()
-            data_str = form.get("data")
-            if not data_str:
-                return schemas.Response(success=False, message="请求体缺少 data 字段")
-            payload = json.loads(data_str)
-        except Exception as e:
-            logger.error(f"解析 Webhook 数据失败: {e}")
-            return schemas.Response(success=False, message="数据解析失败")
-
-        req = EmbyWebhookParser.parse(payload)
-        if not req:
-            return schemas.Response(success=True, message="已忽略非订阅事件")
-
-        logger.info(f"收到专属Webhook订阅请求: {req.title} (用户: {req.username})")
-        asyncio.create_task(self._process_request_task(req, source="神医请求"))
-        return schemas.Response(success=True, message="请求已接收")
+        return []
 
     def get_form(self) -> Tuple[List[dict], Dict[str, Any]]:
-        # 注意这里的专属路径也是 rsshubsub
-        webhook_path = "/api/v1/plugin/rsshubsub/webhook"
         return [
             {
                 "component": "VForm",
@@ -125,16 +88,19 @@ class RssHubSub(_PluginBase):
                         "component": "VRow",
                         "content": [
                             {"component": "VCol", "props": {"cols": 12, "md": 3}, "content": [{"component": "VSwitch", "props": {"model": "enabled", "label": "启用插件"}}]},
-                            {"component": "VCol", "props": {"cols": 12, "md": 3}, "content": [{"component": "VSwitch", "props": {"model": "webhook_enabled", "label": "启用专属Webhook"}}]},
+                            {"component": "VCol", "props": {"cols": 12, "md": 3}, "content": [{"component": "VSwitch", "props": {"model": "webhook_enabled", "label": "启用Webhook监听"}}]},
+                            {"component": "VCol", "props": {"cols": 12, "md": 3}, "content": [{"component": "VSwitch", "props": {"model": "message", "label": "发送订阅通知"}}]},
                             {"component": "VCol", "props": {"cols": 12, "md": 3}, "content": [{"component": "VSwitch", "props": {"model": "onlyonce", "label": "立即运行一次"}}]},
-                            {"component": "VCol", "props": {"cols": 12, "md": 3}, "content": [{"component": "VSwitch", "props": {"model": "proxy", "label": "使用代理"}}]},
                         ],
                     },
                     {
                         "component": "VRow",
                         "content": [
-                            {"component": "VCol", "props": {"cols": 12}, "content": [
+                            {"component": "VCol", "props": {"cols": 12, "md": 6}, "content": [
                                 {"component": "VTextField", "props": {"model": "cron", "label": "执行周期 (Cron)", "placeholder": "0 8 * * *"}}
+                            ]},
+                            {"component": "VCol", "props": {"cols": 12, "md": 6}, "content": [
+                                {"component": "VSwitch", "props": {"model": "proxy", "label": "拉取RSS使用代理", "class": "mt-2"}}
                             ]}
                         ],
                     },
@@ -150,14 +116,15 @@ class RssHubSub(_PluginBase):
                         "component": "VRow",
                         "content": [
                             {"component": "VCol", "props": {"cols": 12}, "content": [
-                                {"component": "VAlert", "props": {"type": "info", "variant": "tonal", "title": "专属 Webhook 地址 (无需 Token)", "text": f"请在 Emby 中填写: http://你的MP地址:端口{webhook_path}"}}
+                                {"component": "VAlert", "props": {"type": "info", "variant": "tonal", "title": "Webhook 说明", "text": "请在神医助手中配置 MoviePilot 默认的 Webhook 地址：http://你的MP地址:端口/api/v1/webhook?token=你的Token"}}
                             ]}
                         ],
                     }
                 ],
             }
         ], {
-            "enabled": False, "webhook_enabled": False, "onlyonce": False, "proxy": False, "cron": "0 8 * * *", "rss_addrs": "",
+            "enabled": False, "webhook_enabled": False, "message": True, 
+            "onlyonce": False, "proxy": False, "cron": "0 8 * * *", "rss_addrs": "",
         }
 
     def get_page(self) -> List[dict]:
@@ -203,7 +170,7 @@ class RssHubSub(_PluginBase):
     def get_service(self) -> List[Dict[str, Any]]:
         if self._enabled and self._cron:
             return [{
-                "id": "RssHubSub", # 保持和类名/文件夹对齐
+                "id": "RssHubSub", 
                 "name": "豆瓣全季订阅", 
                 "trigger": CronTrigger.from_crontab(self._cron),
                 "func": self.__start_task, 
@@ -215,6 +182,7 @@ class RssHubSub(_PluginBase):
         return {
             "enabled": self._enabled, 
             "webhook_enabled": self._webhook_enabled, 
+            "message": self._message,
             "cron": self._cron, 
             "onlyonce": self._onlyonce, 
             "proxy": self._proxy, 
@@ -243,12 +211,37 @@ class RssHubSub(_PluginBase):
             except Exception as e:
                 logger.error(f"处理 RSS 地址 {addr} 时发生异常: {e}")
 
+    # ==========================================
+    # 【核心】全局 Webhook 监听
+    # ==========================================
+    @eventmanager.register(EventType.WebhookMessage)
+    async def on_webhook(self, event: Event) -> None:
+        """监听 MP 全局事件，过滤出神医的请求"""
+        if not self._enabled or not self._webhook_enabled:
+            return
+
+        info = getattr(event, "event_data", None)
+        raw = getattr(info, "json_object", None) or {}
+        if not isinstance(raw, dict):
+            return
+        
+        # 利用我们写好的解析器过滤，非订阅事件直接返回
+        req = EmbyWebhookParser.parse(raw)
+        if not req:
+            return
+
+        logger.info(f"收到【全局Webhook】订阅请求: {req.title} (用户: {req.username})")
+        asyncio.create_task(self._process_request_task(req, source="神医请求"))
+
     async def _process_request_task(self, req, source: str):
         resolver = DoubanResolver()
         executor = SubscribeExecutor()
         try:
             tmdbinfo = resolver.resolve(req)
-            status = await executor.execute(tmdbinfo, req)
+            
+            # 把通知开关传进去
+            status = await executor.execute(tmdbinfo, req, send_message=self._message)
+            
             self._record_event(req, source, status)
             logger.info(f"[{source}] {req.title} 处理完成: {status}")
         except Exception as e:
