@@ -52,7 +52,7 @@
     "level": 1,
     "system_version": ">=3.0.0",
     "history": {
-      "v0.0.2": "测试。"
+      "v0.0.2": "测试。",
       "v0.0.1": "首次发布。"
     },
     "release": false
