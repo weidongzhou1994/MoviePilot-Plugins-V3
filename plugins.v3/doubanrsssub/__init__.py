@@ -19,7 +19,7 @@ class DoubanRssSub(_PluginBase):
     plugin_version = "0.0.4"
     plugin_author = "your-name"
     author_url = "https://github.com/your-name"
-    plugin_config_prefix = "doubanrsssub_"
+    plugin_config_prefix = "DoubanRssSub_"
     plugin_order = 50
     auth_level = 1
 
