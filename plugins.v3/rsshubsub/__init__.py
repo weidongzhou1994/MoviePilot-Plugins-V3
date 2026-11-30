@@ -29,7 +29,7 @@ from .executor import SubscribeExecutor
 class RssHubSub(_PluginBase):
     """RSSHub 及 Webhook 订阅插件。"""
     
-    plugin_name = "RssHub 订阅"
+    plugin_name = "豆瓣/神医全季订阅"
     plugin_desc = "解析 RssHub RSS 榜单或 Webhook 订阅请求，自动识别 TMDB 并完成全季订阅。"
     plugin_icon = "https://raw.githubusercontent.com/jxxghp/MoviePilot-Plugins/main/icons/douban.png"
     plugin_version = "0.0.4"  # 版本号升级
