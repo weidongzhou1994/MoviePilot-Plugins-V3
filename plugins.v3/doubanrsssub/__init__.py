@@ -16,10 +16,10 @@ class DoubanRssSub(_PluginBase):
     plugin_name = "豆瓣/神医全季订阅"
     plugin_desc = "解析豆瓣 RSS 榜单或神医 Webhook 订阅请求，自动识别 TMDB 并完成全季订阅。"
     plugin_icon = "Moviepilot_A.png"
-    plugin_version = "0.0.4"
+    plugin_version = "0.0.5"
     plugin_author = "your-name"
     author_url = "https://github.com/your-name"
-    plugin_config_prefix = "DoubanRssSub_"
+    plugin_config_prefix = "doubanrsssub_"
     plugin_order = 50
     auth_level = 1
 
