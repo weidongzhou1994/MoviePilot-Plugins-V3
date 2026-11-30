@@ -106,9 +106,8 @@ class DoubanRssSub(_PluginBase):
     # 配置页面 UI (VForm)
     # ==========================================
     def get_form(self) -> Tuple[List[dict], Dict[str, Any]]:
-        # 动态获取当前 MP 的访问地址用于提示
-        base_url = settings.API_URL or "http://your-mp-ip:3001"
-        webhook_url = f"{base_url}/api/v1/plugin/doubanrsssub/webhook"
+        # 【修复 1】避免使用不稳定的 settings.API_URL，直接给用户相对路径提示
+        webhook_path = "/api/v1/plugin/doubanrsssub/webhook"
 
         return [
             {
@@ -122,7 +121,7 @@ class DoubanRssSub(_PluginBase):
                                 {"component": "VSwitch", "props": {"model": "enabled", "label": "启用插件", "color": "primary"}}
                             ]},
                             {"component": "VCol", "props": {"cols": 12, "md": 4}, "content": [
-                                {"component": "VSwitch", "props": {"model": "webhook_enabled", "label": "启用神医专属Webhook", "color": "purple", "hide-details": True}}
+                                {"component": "VSwitch", "props": {"model": "webhook_enabled", "label": "启用神医专属Webhook", "color": "primary", "hide-details": True}}
                             ]},
                             {"component": "VCol", "props": {"cols": 12, "md": 4}, "content": [
                                 {"component": "VSwitch", "props": {"model": "onlyonce", "label": "立即运行一次RSS", "color": "success"}}
@@ -140,7 +139,7 @@ class DoubanRssSub(_PluginBase):
                                 }}
                             ]},
                             {"component": "VCol", "props": {"cols": 12, "md": 6}, "content": [
-                                {"component": "VSwitch", "props": {"model": "proxy", "label": "拉取RSS使用代理", "color": "info", "hide-details": True}}
+                                {"component": "VSwitch", "props": {"model": "proxy", "label": "拉取RSS使用代理", "color": "info", "hide-details": True, "class": "mt-4"}}
                             ]},
                         ]
                     },
@@ -163,12 +162,13 @@ class DoubanRssSub(_PluginBase):
                         "content": [
                             {"component": "VCol", "props": {"cols": 12}, "content": [
                                 {"component": "VAlert", "props": {
-                                    "type": "purple", "variant": "tonal", "border": "start", "class": "mb-2",
+                                    # 【修复 2】将 type 改为合规的 info，用 color 属性来上色
+                                    "type": "info", "color": "primary", "variant": "tonal", "border": "start", "class": "mb-2",
                                     "title": "🎯 专属神医 Webhook 地址",
-                                    "text": f"请在 Emby 神医助手的 Webhook 配置中填写以下地址（类型选择 multipart/form-data）：\n{webhook_url}"
+                                    "text": f"请在 Emby 神医助手的 Webhook 配置中填写以下地址（类型选择 multipart/form-data）：\nhttp://你的MP地址:端口{webhook_path}"
                                 }},
                                 {"component": "VAlert", "props": {
-                                    "type": "info", "variant": "tonal", "border": "start",
+                                    "type": "warning", "variant": "tonal", "border": "start",
                                     "text": "使用专属地址可避免与其他插件冲突，且不会收到无关的 Emby 通知，性能更好。"
                                 }}
                             ]}
