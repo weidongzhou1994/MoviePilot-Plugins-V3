@@ -10,16 +10,16 @@ from typing import Any
 from app.sdk.plugin import _PluginBase
 
 
-class MyPlugin(_PluginBase):
+class DoubanRssSub(_PluginBase):
     """演示 V3 插件的最小生命周期和页面接口。"""
 
-    plugin_name = "我的插件"
-    plugin_desc = "一个最小可运行的 MoviePilot V3 插件。"
+    plugin_name = "豆瓣/神医全季订阅"
+    plugin_desc = "解析豆瓣 RSS 榜单或神医 Webhook 订阅请求，自动识别 TMDB 并完成全季订阅。"
     plugin_icon = "Moviepilot_A.png"
     plugin_version = "1.0.0"
     plugin_author = "your-name"
     author_url = "https://github.com/your-name"
-    plugin_config_prefix = "myplugin_"
+    plugin_config_prefix = "doubanrsssub_"
     plugin_order = 50
     auth_level = 1
 

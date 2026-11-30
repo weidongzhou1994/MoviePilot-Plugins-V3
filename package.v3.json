@@ -42,17 +42,17 @@
       "v3.0.0": "适配 V3 SDK、统一媒体身份并迁移订阅与下载历史查询合同。"
     }
   },
-  "MyPlugin": {
-    "name": "我的插件",
-    "description": "一个最小可运行的 MoviePilot V3 插件。",
-    "labels": "示例",
-    "version": "1.0.0",
-    "icon": "Moviepilot_A.png",
-    "author": "your-name",
+  "DoubanRssSub": {
+    "name": "豆瓣/神医全季订阅",
+    "description": "解析豆瓣 RSS 榜单或神医 Webhook 订阅请求，自动识别 TMDB 并完成全季订阅。",
+    "labels": "订阅",
+    "version": "0.0.4",
+    "icon": "https://raw.githubusercontent.com/jxxghp/MoviePilot-Plugins/main/icons/douban.png",
+    "author": "Weidong Zhou",
     "level": 1,
     "system_version": ">=3.0.0",
     "history": {
-      "v1.0.0": "首次发布。"
+      "v0.0.4": "首次发布。"
     }
   }
 }
