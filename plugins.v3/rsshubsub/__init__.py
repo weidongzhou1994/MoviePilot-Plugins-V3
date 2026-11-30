@@ -9,30 +9,37 @@
 @Author       : Weidong Zhou
 @Function     : RSSHub / 神医 Webhook 全季订阅插件
 """
+"""
+@Date         : 2026-12-01
+@Author       : Weidong Zhou
+@Function     : RSSHub / 神医 Webhook 全季订阅插件
+"""
 
 import asyncio
+import threading
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
 
-# 修复日志里的警告：使用 V3 规范的 network 模块
 from app.sdk.network import RequestUtils
 from app.schemas.types import EventType
 from app.sdk.events import Event, eventmanager
 from app.sdk.logging import logger
 from app.sdk.plugin import _PluginBase
 
-# 引入我们自己的业务模块
-from .parser import RssParser, EmbyWebhookParser
-from .resolver import DoubanResolver
-from .executor import SubscribeExecutor
+# 引入自定义业务模块
+try:
+    from .parser import RssParser, EmbyWebhookParser
+    from .resolver import DoubanResolver
+    from .executor import SubscribeExecutor
+except ImportError as e:
+    logger.error(f"RssHubSub 子模块导入失败: {e}")
 
 class RssHubSub(_PluginBase):
     """RSSHub 及 Webhook 订阅插件。"""
-    
     plugin_name = "豆瓣/神医全季订阅"
     plugin_desc = "解析 RssHub RSS 榜单或 Webhook 订阅请求，自动识别 TMDB 并完成全季订阅。"
     plugin_icon = "https://raw.githubusercontent.com/jxxghp/MoviePilot-Plugins/main/icons/douban.png"
-    plugin_version = "0.0.4"  # 版本号升级
+    plugin_version = "0.0.5"
     plugin_author = "Weidong Zhou"
     author_url = "https://github.com/weidongzhou1994"
     plugin_config_prefix = "rsshubsub_"
@@ -63,10 +70,11 @@ class RssHubSub(_PluginBase):
         history = self.get_data("history")
         self._history = history if isinstance(history, list) else []
         
+        # 【关键修复】使用独立线程来启动异步任务，避免在 FastAPI 同步上下文中报 no running event loop
         if self._enabled and self._onlyonce:
             self._onlyonce = False
             self.update_config(self.__get_config())
-            asyncio.create_task(self.__start_task())
+            threading.Thread(target=lambda: asyncio.run(self.__start_task())).start()
 
     def get_state(self) -> bool:
         return self._enabled
@@ -200,7 +208,6 @@ class RssHubSub(_PluginBase):
                     from app.sdk.config import settings
                     proxies = settings.PROXY
                 
-                # 使用 V3 的 RequestUtils 拉取
                 res = RequestUtils(proxies=proxies).get_res(addr)
                 if not res:
                     logger.warning(f"RSS 拉取失败或为空: {addr}")
@@ -235,11 +242,8 @@ class RssHubSub(_PluginBase):
         resolver = DoubanResolver()
         executor = SubscribeExecutor()
         try:
-            # 1. 识别
             tmdbinfo = resolver.resolve(req)
-            # 2. 执行
             status = await executor.execute(tmdbinfo, req)
-            # 3. 记录
             self._record_event(req, source, status)
             logger.info(f"[{source}] {req.title} 处理完成: {status}")
         except Exception as e:
