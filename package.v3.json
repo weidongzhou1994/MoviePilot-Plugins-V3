@@ -46,7 +46,7 @@
     "name": "豆瓣/神医全季订阅",
     "description": "解析豆瓣 RSS 榜单或神医 Webhook 订阅请求，自动识别 TMDB 并完成全季订阅。",
     "labels": "订阅",
-    "version": "0.0.5",
+    "version": "0.0.1",
     "icon": "https://raw.githubusercontent.com/jxxghp/MoviePilot-Plugins/main/icons/douban.png",
     "author": "Weidong Zhou",
     "level": 1,
