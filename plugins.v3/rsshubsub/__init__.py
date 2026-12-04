@@ -30,7 +30,7 @@ class RssHubSub(_PluginBase):
     plugin_name = "豆瓣/神医全季订阅"
     plugin_desc = "解析豆瓣 RSS 榜单或神医 Webhook 订阅请求，自动识别 TMDB 并完成全季订阅。"
     plugin_icon = "https://raw.githubusercontent.com/jxxghp/MoviePilot-Plugins/main/icons/douban.png"
-    plugin_version = "0.0.7"
+    plugin_version = "0.0.8"
     plugin_author = "Weidong Zhou"
     author_url = "https://github.com/weidongzhou1994"
     
@@ -193,14 +193,31 @@ class RssHubSub(_PluginBase):
         if not self._rss_addrs: 
             return
         logger.info("RssHubSub 开始执行 RSS 订阅任务...")
+        
+        proxies = None
+        if self._proxy:
+            from app.sdk.config import settings
+            proxies = settings.PROXY
+
         for addr in self._rss_addrs:
             try:
-                proxies = None
-                if self._proxy:
-                    from app.sdk.config import settings
-                    proxies = settings.PROXY
+                logger.info(f"正在拉取 RSS: {addr}")
                 
-                res = RequestUtils(proxies=proxies).get_res(addr)
+                # 【优化2】将超时时间拉长到 300 秒（5分钟），并放入异步线程池防止卡住主进程
+                fetch_task = asyncio.to_thread(
+                    RequestUtils(proxies=proxies, timeout=300).get_res, 
+                    addr
+                )
+                
+                # 【优化3】心跳日志：每 30 秒检测一次，如果没完成就打印一条日志，但不中断请求
+                while not fetch_task.done():
+                    try:
+                        # asyncio.shield 保证超时打印日志时，不会取消原本的网络请求
+                        await asyncio.wait_for(asyncio.shield(fetch_task), timeout=30)
+                    except asyncio.TimeoutError:
+                        logger.info(f"仍在等待 RSS 响应... (已等待超过 30 秒): {addr}")
+                
+                res = fetch_task.result()
                 if not res:
                     logger.warning(f"RSS 拉取失败或为空: {addr}")
                     continue
