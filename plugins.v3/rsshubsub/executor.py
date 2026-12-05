@@ -1,13 +1,7 @@
 """
-@Date         : 2026-11-30
-@LastEditTime : 2026-12-01
-@Author       : Weidong Zhou
-@Function     : 订阅执行器
-"""
-"""
 @Date         : 2026-12-01
 @Author       : Weidong Zhou
-@Function     : 订阅执行器（强制检查媒体库）
+@Function     : 订阅执行器（含媒体库与订阅存在性检查）
 """
 from typing import Optional, Tuple
 from app.sdk.logging import logger
@@ -57,14 +51,27 @@ class SubscribeExecutor:
 
             # 电影
             if mtype == MediaType.MOVIE:
+                meta = MetaInfo(title)
+                meta.year = year
+                meta.type = mtype
+                
+                # 1. 检查媒体库
                 if mediainfo:
-                    meta = MetaInfo(title)
-                    meta.year = year
-                    meta.type = mtype
-                    exist_flag, _ = self.download_chain.get_no_exists_info(meta=meta, mediainfo=mediainfo)
-                    if exist_flag:
-                        logger.info(f"{title} 媒体库中已存在，跳过订阅")
-                        return "电影媒体库已存在，跳过"
+                    try:
+                        exist_flag, _ = self.download_chain.get_no_exists_info(meta=meta, mediainfo=mediainfo)
+                        if exist_flag:
+                            logger.info(f"{title} 媒体库中已存在，跳过订阅")
+                            return "电影媒体库已存在，跳过"
+                    except Exception as e:
+                        logger.warning(f"检查电影媒体库超时/失败，默认继续: {e}")
+
+                # 2. 检查订阅列表
+                try:
+                    if self.subscribe_chain.exists(meta=meta, mediainfo=mediainfo):
+                        logger.info(f"{title} 订阅列表中已存在，跳过")
+                        return "电影订阅已存在，跳过"
+                except Exception as e:
+                    logger.warning(f"检查电影订阅存在性失败: {e}")
 
                 sid, msg = await self._add_by_tmdb(title, year, mtype, None, tmdb_id, save_path, username, send_message)
                 return "已订阅电影" if sid else f"跳过电影: {msg}"
@@ -79,23 +86,34 @@ class SubscribeExecutor:
             skip_count = 0
             
             for season in range(1, total_seasons + 1):
-                # 强制检查该季是否已存在
+                meta = MetaInfo(title)
+                meta.year = year
+                meta.type = mtype
+                meta.begin_season = season
+
+                # 1. 强制检查该季是否在媒体库
                 if mediainfo:
-                    meta = MetaInfo(title)
-                    meta.year = year
-                    meta.type = mtype
-                    meta.begin_season = season
-                    
-                    # 传入该季的总集数，避免底层不知道查多少集
-                    totals = {}
-                    if hasattr(mediainfo, "seasons") and mediainfo.seasons:
-                        totals = {season: max(mediainfo.seasons.get(season, [1]))}
-                    
-                    exist_flag, _ = self.download_chain.get_no_exists_info(meta=meta, mediainfo=mediainfo, totals=totals)
-                    if exist_flag:
-                        logger.info(f"{title} S{season:02d} 媒体库中已存在，跳过")
+                    try:
+                        totals = {}
+                        if hasattr(mediainfo, "seasons") and mediainfo.seasons:
+                            totals = {season: max(mediainfo.seasons.get(season, [1]))}
+                        
+                        exist_flag, _ = self.download_chain.get_no_exists_info(meta=meta, mediainfo=mediainfo, totals=totals)
+                        if exist_flag:
+                            logger.info(f"{title} S{season:02d} 媒体库中已存在，跳过")
+                            skip_count += 1
+                            continue
+                    except Exception as e:
+                        logger.warning(f"检查剧集 S{season:02d} 媒体库超时/失败，默认继续: {e}")
+
+                # 2. 检查该季是否已在订阅列表
+                try:
+                    if self.subscribe_chain.exists(meta=meta, mediainfo=mediainfo):
+                        logger.info(f"{title} S{season:02d} 订阅列表中已存在，跳过")
                         skip_count += 1
                         continue
+                except Exception as e:
+                    logger.warning(f"检查剧集 S{season:02d} 订阅存在性失败: {e}")
 
                 sid, _ = await self._add_by_tmdb(title, year, mtype, season, tmdb_id, save_path, username, send_message)
                 if sid:
@@ -104,7 +122,7 @@ class SubscribeExecutor:
             if success_count > 0:
                 return f"已添加全季 ({success_count}/{total_seasons} 季)"
             elif skip_count == total_seasons:
-                return "全季媒体库均存在，跳过"
+                return "全季均已在媒体库或订阅中，跳过"
             return "全季均已存在或跳过"
 
         # ==========================================
