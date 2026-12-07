@@ -1,154 +1,277 @@
 """
-@Date         : 2026-11-30
-@LastEditTime : 2026-11-30
-@Author       : Weidong Zhou
-@Function     : 
-"""
-"""
-@Date         : 2026-11-30
-@LastEditTime : 2026-11-30
-@Author       : Weidong Zhou
-@Function     : 
-"""
-import logging
+订阅助手（增强版）自定义补丁
 
-# 尝试导入 MoviePilot 的内部模块（根据实际版本可能需要微调）
-try:
-    from app.modules.themoviedb import CategoryHelper
-    from app.db.downloadhistory_oper import DownloadHistoryOper
-except ImportError:
-    CategoryHelper = None
-    DownloadHistoryOper = None
+功能：
+1. 无下载记录豁免洗版时限（全集洗版 + 分集洗版）
+2. 洗版巡检排除指定二级分类
+
+设计原则：
+- 不复制业务逻辑，只做边界包装
+- 幂等：重复 init_plugin 不会叠加包装
+- 失败可降级：补丁失效只告警，不影响主流程
+- 分类排除只影响洗版巡检入口，不影响其他订阅流程
+"""
+import functools
+import logging
+from typing import Optional
 
 logger = logging.getLogger(__name__)
 
-# ================= 配置区 =================
-# 1. 洗版需要排除的二级分类（逗号分隔）
-EXCLUDE_CATEGORIES = ["日番", "国漫", "欧美漫", "儿童"]
+try:
+    from app.modules.themoviedb import CategoryHelper
+except ImportError:
+    try:
+        from app.chain.tmdb import CategoryHelper  # 兼容部分版本
+    except ImportError:
+        CategoryHelper = None
 
-# 2. 拦截原代码洗版搜索的方法名（请根据实际源码确认）
-# 我们会在初始化时自动探测常见的洗版方法名
-TARGET_BEST_VERSION_METHODS = [
-    "_execute_best_version_search", 
-    "_process_best_version", 
-    "run_best_version",
-    "_do_best_version"
-]
-# =========================================
+# 默认排除的二级分类；如后续 PluginConfig 增加 best_version_exclude_categories 字段会自动优先读取
+DEFAULT_EXCLUDE_CATEGORIES = ["日番", "国漫", "欧美漫", "儿童"]
+
 
 class CustomPatchManager:
     def __init__(self, plugin_instance):
         self.plugin = plugin_instance
         self.category_helper = CategoryHelper() if CategoryHelper else None
-        
-        # 尝试获取原插件里的下载历史操作实例，如果没有则自己实例化
-        self.download_oper = getattr(self.plugin, '_downloadhistory_oper', None)
-        if not self.download_oper and DownloadHistoryOper:
-            self.download_oper = DownloadHistoryOper()
+        # 同一轮洗版巡检内的分类判断缓存，避免对同一订阅重复识别
+        self._category_cache = {}
 
     def apply_patches(self):
-        """应用所有补丁"""
-        self._patch_timeout_logic()
-        self._patch_category_filter()
-        logger.info("【增强补丁】所有自定义逻辑已成功注入，未破坏原有结构")
+        applied = []
+        if self._patch_timeout_exemption():
+            applied.append("无下载记录豁免洗版时限")
+        if self._patch_category_filter():
+            applied.append("洗版排除指定二级分类")
+        if applied:
+            logger.info(f"【订阅助手补丁】已应用：{'、'.join(applied)}")
+        else:
+            logger.warning("【订阅助手补丁】没有补丁生效，请检查插件版本是否匹配")
 
-    # ================= 1. 无下载记录不限时（时限豁免） =================
-    def _patch_timeout_logic(self):
-        """拦截 _best_version_timeout_days 方法"""
-        original_timeout_method = getattr(self.plugin, "_best_version_timeout_days", None)
-        if not original_timeout_method:
-            logger.warning("【增强补丁】未找到 _best_version_timeout_days 方法，时限豁免功能未生效")
-            return
-
-        def patched_timeout(subscribe):
-            # 针对当前这个 subscription 进行独立判断
-            has_history = self._has_download_history(subscribe)
-            
-            if not has_history:
-                logger.info(f"【增强补丁】订阅 {getattr(subscribe, 'name', '未知')} 尚无下载记录，豁免洗版时限")
-                return 0  # 返回 0 代表不限时
-            
-            # 有记录则按原逻辑返回
-            return original_timeout_method(subscribe)
-
-        # 替换原方法
-        self.plugin._best_version_timeout_days = patched_timeout
-
-    def _has_download_history(self, subscribe) -> bool:
-        """查询单个订阅是否有下载记录"""
-        if not self.download_oper or not subscribe:
-            return True  # 查询不到操作类或订阅时，默认为 True，防止无限洗版
-        
+    # ---------- 通用幂等包装 ----------
+    @staticmethod
+    def _wrap_method(owner, name, wrapper_factory) -> bool:
+        current = getattr(owner, name, None)
+        if current is None:
+            logger.warning(f"【订阅助手补丁】未找到方法 {name}，跳过")
+            return False
+        # 已包装过则先恢复原始方法，避免重复 init 叠加包装
+        if getattr(current, "_custom_patch_wrapped", False):
+            original = getattr(current, "_custom_patch_original", None)
+            if original is None:
+                return False
+            setattr(owner, name, original)
+            current = original
         try:
-            # 获取订阅 ID
-            sub_id = getattr(subscribe, 'id', None)
-            if not sub_id:
-                return True
-            
-            # 查询历史记录。不同版本方法名可能不同，常见为 get_by_subscribe_id
-            # 如果报错，请改为 self.download_oper.get_by_subscribe(sub_id)
-            histories = self.download_oper.get_by_subscribe_id(sub_id)
-            return bool(histories and len(histories) > 0)
-        except Exception as e:
-            logger.error(f"【增强补丁】查询下载历史失败: {e}")
-            return True
+            wrapped = wrapper_factory(current)
+        except Exception as err:
+            logger.warning(f"【订阅助手补丁】包装 {name} 失败：{err}")
+            return False
+        setattr(wrapped, "_custom_patch_wrapped", True)
+        setattr(wrapped, "_custom_patch_original", current)
+        setattr(owner, name, wrapped)
+        return True
 
-    # ================= 2. 排除特定二级分类 =================
-    def _patch_category_filter(self):
-        """寻找并拦截洗版的入口方法进行分类过滤"""
-        target_method_name = None
-        for name in TARGET_BEST_VERSION_METHODS:
-            if hasattr(self.plugin, name):
-                target_method_name = name
-                break
-        
-        if not target_method_name:
-            logger.warning("【增强补丁】未找到洗版执行方法，分类排除功能未生效，请检查 TARGET_BEST_VERSION_METHODS 列表")
-            return
+    # ---------- 1. 无下载记录豁免洗版时限 ----------
+    def _patch_timeout_exemption(self) -> bool:
+        manager = self
 
-        original_method = getattr(self.plugin, target_method_name)
+        def make_full_wrapper(original):
+            @functools.wraps(original)
+            def patched(subscribe):
+                days = original(subscribe)
+                if not days:
+                    return days
+                if manager._has_download_history(subscribe) is False:
+                    logger.info(
+                        f"【订阅助手补丁】{getattr(subscribe, 'name', '未知')} 无下载记录，豁免洗版时限"
+                    )
+                    return 0
+                return days
+            return patched
 
-        def patched_method(*args, **kwargs):
-            # 尝试从参数中提取 subscribe 或 media_info
-            subscribe = kwargs.get('subscribe') or (args[0] if args else None)
-            
-            # 如果拦截到了订阅信息，进行二级分类判断
-            if subscribe and self._should_skip_category(subscribe):
-                return  # 命中排除分类，直接返回，不执行洗版
-            
-            # 未命中，走原有逻辑
-            return original_method(*args, **kwargs)
+        def make_episode_wrapper(original):
+            @functools.wraps(original)
+            def patched(subscribe, mediainfo=None):
+                if manager._has_download_history(subscribe) is False:
+                    logger.info(
+                        f"【订阅助手补丁】{getattr(subscribe, 'name', '未知')} 无下载记录，豁免分集洗版时限"
+                    )
+                    return False
+                return original(subscribe, mediainfo)
+            return patched
 
-        setattr(self.plugin, target_method_name, patched_method)
+        ok_full = self._wrap_method(self.plugin, "_best_version_timeout_days", make_full_wrapper)
+        ok_episode = self._wrap_method(self.plugin, "_episode_best_version_overdue", make_episode_wrapper)
+        return ok_full or ok_episode
+
+    def _has_download_history(self, subscribe) -> Optional[bool]:
+        """True=有下载记录，False=确认无记录，None=不可判定（保守不豁免）。"""
+        oper = getattr(self.plugin, "_downloadhistory_oper", None)
+        if not oper or not subscribe:
+            return None
+        try:
+            mtype = getattr(subscribe, "type", None)
+            media_source = getattr(subscribe, "media_source", None)
+            media_id = getattr(subscribe, "media_id", None)
+            if mtype == "电影":
+                histories = oper.get_last_by(
+                    mtype=mtype,
+                    title=getattr(subscribe, "name", None),
+                    year=getattr(subscribe, "year", None),
+                    media_source=media_source,
+                    media_id=media_id,
+                )
+            else:
+                season = getattr(subscribe, "season", None)
+                histories = oper.get_last_by(
+                    mtype=mtype,
+                    title=getattr(subscribe, "name", None),
+                    year=getattr(subscribe, "year", None),
+                    season=f"S{int(season):02d}" if season is not None else None,
+                    media_source=media_source,
+                    media_id=media_id,
+                )
+        except Exception as err:
+            logger.warning(
+                f"【订阅助手补丁】查询下载历史失败 {getattr(subscribe, 'name', '')}: {err}"
+            )
+            return None
+        return bool(histories)
+
+    # ---------- 2. 洗版排除指定二级分类 ----------
+    def _patch_category_filter(self) -> bool:
+        manager = self
+
+        def make_wrapper(original):
+            @functools.wraps(original)
+            def patched(*args, **kwargs):
+                oper = getattr(manager.plugin, "_subscribe_oper", None)
+                if not oper:
+                    return original(*args, **kwargs)
+                # 本轮巡检内复用分类判断结果
+                manager._category_cache = {}
+                original_list = oper.list
+                list_is_instance_attr = "list" in oper.__dict__
+
+                def filtered_list(*a, **kw):
+                    subs = original_list(*a, **kw)
+                    if not subs:
+                        return subs
+                    return [s for s in subs if not manager._should_skip_category(s)]
+
+                try:
+                    # 只在洗版巡检期间临时过滤订阅列表，循环内自然 continue
+                    oper.list = filtered_list
+                    return original(*args, **kwargs)
+                finally:
+                    if list_is_instance_attr:
+                        oper.list = original_list
+                    else:
+                        try:
+                            del oper.list
+                        except AttributeError:
+                            pass
+                    manager._category_cache = {}
+            return patched
+
+        return self._wrap_method(self.plugin, "run_best_version_check", make_wrapper)
+
+    def _exclude_categories(self) -> list:
+        cfg = getattr(self.plugin, "_config", None)
+        custom = getattr(cfg, "best_version_exclude_categories", None) if cfg else None
+        if isinstance(custom, str) and custom.strip():
+            return [
+                c.strip()
+                for c in custom.replace("，", ",").split(",")
+                if c.strip()
+            ]
+        return list(DEFAULT_EXCLUDE_CATEGORIES)
 
     def _should_skip_category(self, subscribe) -> bool:
-        """判断当前订阅的媒体是否属于排除分类"""
-        if not EXCLUDE_CATEGORIES or not self.category_helper:
+        categories = self._exclude_categories()
+        if not categories or not subscribe:
             return False
-
+        sid = getattr(subscribe, "id", None)
+        if sid is not None and sid in self._category_cache:
+            return self._category_cache[sid]
         try:
-            # 提取 TMDB ID 或媒体信息获取分类 (此处需要根据原插件的 subscribe 结构做适配)
-            # 常见的 MoviePilot 订阅对象里有 tmdbid, mtype (电影/电视剧)
-            tmdb_id = getattr(subscribe, 'tmdbid', None)
-            mtype = getattr(subscribe, 'mtype', None)
-            
-            if not tmdb_id or not mtype:
-                return False
-                
-            # 调用 CategoryHelper 获取真实分类（具体方法名可能略有不同）
-            # 这里假设存在 get_tmdb_category 方法
-            category = self.category_helper.get_tmdb_category(tmdb_id, mtype)
-            
-            if category and category in EXCLUDE_CATEGORIES:
-                logger.info(f"【增强补丁】订阅 {getattr(subscribe, 'name', '')} 属于排除分类 [{category}]，跳过洗版")
-                return True
-        except Exception as e:
-            logger.error(f"【增强补丁】获取分类信息失败: {e}")
-            
+            result = self._evaluate_exclude_category(subscribe, categories)
+        except Exception as err:
+            logger.warning(
+                f"【订阅助手补丁】分类判断失败 {getattr(subscribe, 'name', '')}: {err}"
+            )
+            result = False
+        if sid is not None:
+            self._category_cache[sid] = result
+        return result
+
+    def _evaluate_exclude_category(self, subscribe, categories) -> bool:
+        mediainfo = None
+        try:
+            mediainfo = self.plugin._recognize_mediainfo(subscribe)
+        except Exception:
+            mediainfo = None
+        names = self._collect_category_names(subscribe, mediainfo)
+        if not names:
+            return False
+        hit = names & set(categories)
+        if hit:
+            logger.info(
+                f"【订阅助手补丁】{getattr(subscribe, 'name', '')} 命中排除分类 {sorted(hit)}，跳过洗版"
+            )
+            return True
         return False
+
+    def _collect_category_names(self, subscribe, mediainfo) -> set:
+        names = set()
+        if mediainfo:
+            for attr in ("category", "categories", "genres"):
+                self._collect_values(getattr(mediainfo, attr, None), names)
+        # CategoryHelper 只作补充；API 不匹配或不可用时静默跳过，不阻塞主流程
+        helper = self.category_helper
+        if helper:
+            tmdb_id = getattr(subscribe, "media_id", None) or getattr(subscribe, "tmdbid", None)
+            mtype = getattr(mediainfo, "type", None) if mediainfo else getattr(subscribe, "type", None)
+            if tmdb_id and mtype:
+                for method_name in ("get_tmdb_category", "get_category", "get_media_category"):
+                    method = getattr(helper, method_name, None)
+                    if not callable(method):
+                        continue
+                    try:
+                        result = method(tmdb_id, mtype)
+                    except TypeError:
+                        try:
+                            result = method(tmdb_id=tmdb_id, mtype=mtype)
+                        except Exception:
+                            continue
+                    except Exception:
+                        continue
+                    self._collect_values(result, names)
+                    break
+        return {n for n in names if n}
+
+    @staticmethod
+    def _collect_values(value, names: set):
+        if value is None:
+            return
+        if isinstance(value, str):
+            names.add(value)
+            return
+        if isinstance(value, dict):
+            for v in value.values():
+                CustomPatchManager._collect_values(v, names)
+            return
+        if isinstance(value, (list, tuple, set)):
+            for v in value:
+                CustomPatchManager._collect_values(v, names)
+            return
+        # 兼容 TMDB genre 对象等
+        for attr in ("name", "title", "category"):
+            nested = getattr(value, attr, None)
+            if isinstance(nested, str):
+                names.add(nested)
 
 
 def apply_all_patches(plugin_instance):
-    """对外暴露的统一入口"""
-    manager = CustomPatchManager(plugin_instance)
-    manager.apply_patches()
+    """对外暴露的统一入口，保持与插件 init_plugin 中的调用方式一致。"""
+    CustomPatchManager(plugin_instance).apply_patches()
