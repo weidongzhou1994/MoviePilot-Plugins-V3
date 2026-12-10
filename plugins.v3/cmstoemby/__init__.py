@@ -1,0 +1,197 @@
+"""
+@Date         : 2026-12-10
+@LastEditTime : 2026-12-10
+@Author       : Weidong Zhou
+@Function     : 
+"""
+from typing import Any, Dict, List, Optional
+
+from apscheduler.triggers.interval import IntervalTrigger
+
+from app.sdk.events import Event, eventmanager
+from app.sdk.logging import logger
+from app.sdk.plugin import _PluginBase
+from app.schemas.types import EventType
+
+from .batch_manager import BatchManager
+from .cms_client import CMSClient
+from .config import PluginConfig
+from .emby_client import EmbyClient
+from .path_mapper import PathMapper
+from .strm_watcher import StrmWatcher
+
+
+class StrmEmbySync(_PluginBase):
+    plugin_name = "CMS 增量同步 & Emby 精准刷新"
+    plugin_desc = "触发 CMS 增量同步，扫描新生成的 STRM 文件并精准刷新 Emby 对应路径。"
+    plugin_icon = "https://raw.githubusercontent.com/imaliang/MoviePilot-Plugins/main/icons/cms.png"
+    plugin_version = "0.0.1"
+    plugin_author = "Weidong Zhou"
+    author_url = "https://github.com/weidongzhou1994"
+    plugin_config_prefix = "strmembysync_"
+    plugin_order = 50
+    auth_level = 1
+
+    def __init__(self):
+        super().__init__()
+        self._config = PluginConfig()
+        self._batch: Optional[BatchManager] = None
+        self._cms: Optional[CMSClient] = None
+        self._watcher: Optional[StrmWatcher] = None
+        self._mapper: Optional[PathMapper] = None
+        self._emby: Optional[EmbyClient] = None
+
+    def init_plugin(self, config: dict = None):
+        cfg = PluginConfig.from_dict(config or {})
+        self._config = cfg
+
+        self._cms = CMSClient(cfg.cms_url, cfg.cms_token, cfg.cms_timeout)
+        self._watcher = StrmWatcher(cfg.strm_root, cfg.scan_settle_seconds)
+        self._mapper = PathMapper(cfg.path_from, cfg.path_to)
+        self._emby = EmbyClient(cfg.emby_name)
+
+        if self._batch:
+            self._batch.stop()
+            self._batch = None
+
+        if not cfg.enabled:
+            return
+
+        self._watcher.bootstrap()
+
+        self._batch = BatchManager(
+            on_batch=self._trigger_cms,
+            quiet_seconds=cfg.batch_quiet_seconds,
+            max_size=cfg.batch_max_size,
+            retry_limit=cfg.batch_retry_limit,
+        )
+        self._batch.start()
+
+    def get_service(self) -> List[Dict[str, Any]]:
+        """注册 STRM 目录扫描定时任务。"""
+        if not self._config.enabled:
+            return []
+        return [
+            {
+                "id": "StrmEmbySyncScan",
+                "name": "STRM 目录扫描",
+                "trigger": IntervalTrigger(seconds=self._config.scan_interval),
+                "func": self._scan_and_refresh,
+                "kwargs": {},
+            }
+        ]
+
+    def stop_service(self):
+        if self._batch:
+            self._batch.stop()
+            self._batch = None
+
+    # ============================================================
+    # 事件入口：只关心存储为 115 的整理完成事件
+    # ============================================================
+    @eventmanager.register(EventType.TransferComplete)
+    def on_transfer_complete(self, event: Event):
+        if not self._config.enabled or not self._batch:
+            return
+        if not self._is_115_transfer(event):
+            return
+        logger.info("StrmEmbySync: 收到 115 整理完成事件，入队批处理")
+        self._batch.add()
+
+    @staticmethod
+    def _is_115_transfer(event: Event) -> bool:
+        data = event.event_data or {}
+        transfer = data.get("transferinfo")
+        if not transfer:
+            return False
+        item = getattr(transfer, "target_item", None)
+        directory = getattr(transfer, "target_diritem", None)
+        storage = (
+            getattr(directory, "storage", None)
+            or getattr(item, "storage", None)
+        )
+        return storage in ("u115", "115网盘Plus", "CloudDrive储存")
+
+    # ============================================================
+    # 批处理回调：触发 CMS（不传路径）
+    # ============================================================
+    def _trigger_cms(self) -> bool:
+        if not self._config.notify:
+            return True
+        return self._cms.trigger()
+
+    # ============================================================
+    # 定时扫描 STRM 目录 → 刷新 Emby
+    # ============================================================
+    def _scan_and_refresh(self):
+        new_paths = self._watcher.scan_new()
+        if not new_paths:
+            return
+
+        success = 0
+        for mp_path in new_paths:
+            try:
+                emby_path = self._mapper.map(mp_path)
+                if self._emby.refresh(emby_path):
+                    success += 1
+            except Exception as e:
+                logger.error(f"StrmEmbySync: 刷新 Emby 异常 {mp_path}: {e}")
+        logger.info(f"StrmEmbySync: 本轮刷新完成，成功 {success}/{len(new_paths)}")
+
+    # ============================================================
+    # UI
+    # ============================================================
+    @staticmethod
+    def get_command() -> List[Dict[str, Any]]:
+        return [
+            {"id": "enabled", "label": "启用插件", "type": "switch", "default": False},
+            {"id": "notify", "label": "触发 CMS 同步", "type": "switch", "default": True},
+            {"id": "cms_url", "label": "CMS 地址", "type": "string",
+             "placeholder": "http://cms:3000", "default": ""},
+            {"id": "cms_token", "label": "CMS Token", "type": "string", "default": ""},
+            {"id": "cms_timeout", "label": "CMS 请求超时(秒)", "type": "integer", "default": 30},
+            {"id": "emby_name", "label": "Emby 服务名称", "type": "string",
+             "placeholder": "媒体服务器中配置的 Emby 名称", "default": ""},
+            {"id": "strm_root", "label": "STRM 目录 (MoviePilot 视角)", "type": "string",
+             "placeholder": "/media/strm", "default": ""},
+            {"id": "scan_interval", "label": "STRM 扫描间隔(秒)", "type": "integer", "default": 60},
+            {"id": "scan_settle_seconds", "label": "STRM 写入缓冲(秒)", "type": "integer", "default": 30},
+            {"id": "path_from", "label": "STRM 路径前缀 (MP 视角)", "type": "string",
+             "placeholder": "/media/strm", "default": ""},
+            {"id": "path_to", "label": "STRM 路径前缀 (Emby 视角)", "type": "string",
+             "placeholder": "/data/strm", "default": ""},
+            {"id": "batch_quiet_seconds", "label": "批处理静默窗口(秒)", "type": "integer", "default": 60},
+            {"id": "batch_max_size", "label": "批处理累计上限", "type": "integer", "default": 1000},
+            {"id": "batch_retry_limit", "label": "失败重试上限", "type": "integer", "default": 3},
+        ]
+
+    def get_state(self) -> bool:
+        return self._config.enabled
+
+    def get_page(self) -> List[dict]:
+        if not self._config.enabled:
+            return []
+        return [
+            {
+                "component": "VRow",
+                "content": [
+                    {
+                        "component": "VCol",
+                        "props": {"cols": 12},
+                        "content": [
+                            {
+                                "component": "VAlert",
+                                "props": {
+                                    "type": "info",
+                                    "variant": "tonal",
+                                    "text": (
+                                        "115 整理完成 → 批处理触发 CMS 增量同步 → "
+                                        "扫描 STRM 目录发现新文件 → 映射路径 → 刷新 Emby。"
+                                    ),
+                                },
+                            }
+                        ],
+                    }
+                ],
+            }
+        ]
