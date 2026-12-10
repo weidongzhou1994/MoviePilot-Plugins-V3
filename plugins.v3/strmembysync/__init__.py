@@ -2,9 +2,10 @@
 @Date         : 2026-12-10
 @LastEditTime : 2026-12-10
 @Author       : Weidong Zhou
-@Function     : 
+@Function     : CMS 增量同步 & Emby 精准刷新
 """
-from typing import Any, Dict, List, Optional
+import os
+from typing import Any, Dict, List, Optional, Tuple
 
 from apscheduler.triggers.interval import IntervalTrigger
 
@@ -41,6 +42,9 @@ class StrmEmbySync(_PluginBase):
         self._mapper: Optional[PathMapper] = None
         self._emby: Optional[EmbyClient] = None
 
+    # ============================================================
+    # 生命周期
+    # ============================================================
     def init_plugin(self, config: dict = None):
         cfg = PluginConfig.from_dict(config or {})
         self._config = cfg
@@ -123,22 +127,19 @@ class StrmEmbySync(_PluginBase):
     # ============================================================
     # 定时扫描 STRM 目录 → 刷新 Emby
     # ============================================================
-    import os
-
     def _scan_and_refresh(self):
         new_paths = self._watcher.scan_new()
         if not new_paths:
             return
 
         # 按父目录归并：同一目录下的多个文件只刷新一次
-        dir_map = {}
+        dir_map: Dict[str, List[str]] = {}
         for mp_path in new_paths:
             parent = os.path.dirname(mp_path)
             dir_map.setdefault(parent, []).append(mp_path)
 
         success = 0
         for parent_mp_dir, files in dir_map.items():
-            # 用该目录下第一个文件作为代表，映射到 Emby 视角后刷新
             representative = files[0]
             emby_path = self._mapper.map(representative)
             try:
@@ -149,35 +150,244 @@ class StrmEmbySync(_PluginBase):
 
         logger.info(
             f"StrmEmbySync: 本轮发现 {len(new_paths)} 个新文件，"
-        f"归并为 {len(dir_map)} 个目录，成功刷新 {success} 个"
-    )
+            f"归并为 {len(dir_map)} 个目录，成功刷新 {success} 个"
+        )
 
     # ============================================================
-    # UI
+    # V3 插件 API 与配置表单
     # ============================================================
-    @staticmethod
-    def get_command() -> List[Dict[str, Any]]:
+    def get_api(self) -> List[Dict[str, Any]]:
+        """本插件不注册额外的后端 API。"""
+        return []
+
+    def get_form(self) -> Tuple[List[dict], Dict[str, Any]]:
+        """返回配置页面的 Vuetify schema 和默认配置。"""
         return [
-            {"id": "enabled", "label": "启用插件", "type": "switch", "default": False},
-            {"id": "notify", "label": "触发 CMS 同步", "type": "switch", "default": True},
-            {"id": "cms_url", "label": "CMS 地址", "type": "string",
-             "placeholder": "http://cms:3000", "default": ""},
-            {"id": "cms_token", "label": "CMS Token", "type": "string", "default": ""},
-            {"id": "cms_timeout", "label": "CMS 请求超时(秒)", "type": "integer", "default": 30},
-            {"id": "emby_name", "label": "Emby 服务名称", "type": "string",
-             "placeholder": "媒体服务器中配置的 Emby 名称", "default": ""},
-            {"id": "strm_root", "label": "STRM 目录 (MoviePilot 视角)", "type": "string",
-             "placeholder": "/media/strm", "default": ""},
-            {"id": "scan_interval", "label": "STRM 扫描间隔(秒)", "type": "integer", "default": 60},
-            {"id": "scan_settle_seconds", "label": "STRM 写入缓冲(秒)", "type": "integer", "default": 30},
-            {"id": "path_from", "label": "STRM 路径前缀 (MP 视角)", "type": "string",
-             "placeholder": "/media/strm", "default": ""},
-            {"id": "path_to", "label": "STRM 路径前缀 (Emby 视角)", "type": "string",
-             "placeholder": "/data/strm", "default": ""},
-            {"id": "batch_quiet_seconds", "label": "批处理静默窗口(秒)", "type": "integer", "default": 60},
-            {"id": "batch_max_size", "label": "批处理累计上限", "type": "integer", "default": 1000},
-            {"id": "batch_retry_limit", "label": "失败重试上限", "type": "integer", "default": 3},
-        ]
+            {
+                "component": "VForm",
+                "content": [
+                    {
+                        "component": "VRow",
+                        "content": [
+                            # ---------- 基础开关 ----------
+                            {
+                                "component": "VCol",
+                                "props": {"cols": 12, "md": 4},
+                                "content": [
+                                    {
+                                        "component": "VSwitch",
+                                        "props": {
+                                            "model": "enabled",
+                                            "label": "启用插件",
+                                        },
+                                    }
+                                ],
+                            },
+                            {
+                                "component": "VCol",
+                                "props": {"cols": 12, "md": 4},
+                                "content": [
+                                    {
+                                        "component": "VSwitch",
+                                        "props": {
+                                            "model": "notify",
+                                            "label": "触发 CMS 同步",
+                                        },
+                                    }
+                                ],
+                            },
+                            # ---------- CMS ----------
+                            {
+                                "component": "VCol",
+                                "props": {"cols": 12, "md": 4},
+                                "content": [
+                                    {
+                                        "component": "VTextField",
+                                        "props": {
+                                            "model": "cms_url",
+                                            "label": "CMS 地址",
+                                            "placeholder": "http://cms:3000",
+                                        },
+                                    }
+                                ],
+                            },
+                            {
+                                "component": "VCol",
+                                "props": {"cols": 12, "md": 4},
+                                "content": [
+                                    {
+                                        "component": "VTextField",
+                                        "props": {
+                                            "model": "cms_token",
+                                            "label": "CMS Token",
+                                        },
+                                    }
+                                ],
+                            },
+                            {
+                                "component": "VCol",
+                                "props": {"cols": 12, "md": 4},
+                                "content": [
+                                    {
+                                        "component": "VTextField",
+                                        "props": {
+                                            "model": "cms_timeout",
+                                            "label": "CMS 请求超时(秒)",
+                                            "type": "number",
+                                        },
+                                    }
+                                ],
+                            },
+                            # ---------- Emby ----------
+                            {
+                                "component": "VCol",
+                                "props": {"cols": 12, "md": 4},
+                                "content": [
+                                    {
+                                        "component": "VTextField",
+                                        "props": {
+                                            "model": "emby_name",
+                                            "label": "Emby 服务名称",
+                                            "placeholder": "媒体服务器中配置的 Emby 名称",
+                                        },
+                                    }
+                                ],
+                            },
+                            # ---------- STRM 扫描 ----------
+                            {
+                                "component": "VCol",
+                                "props": {"cols": 12, "md": 4},
+                                "content": [
+                                    {
+                                        "component": "VTextField",
+                                        "props": {
+                                            "model": "strm_root",
+                                            "label": "STRM 目录 (MoviePilot 视角)",
+                                            "placeholder": "/media/strm",
+                                        },
+                                    }
+                                ],
+                            },
+                            {
+                                "component": "VCol",
+                                "props": {"cols": 12, "md": 4},
+                                "content": [
+                                    {
+                                        "component": "VTextField",
+                                        "props": {
+                                            "model": "scan_interval",
+                                            "label": "STRM 扫描间隔(秒)",
+                                            "type": "number",
+                                        },
+                                    }
+                                ],
+                            },
+                            {
+                                "component": "VCol",
+                                "props": {"cols": 12, "md": 4},
+                                "content": [
+                                    {
+                                        "component": "VTextField",
+                                        "props": {
+                                            "model": "scan_settle_seconds",
+                                            "label": "STRM 写入缓冲(秒)",
+                                            "type": "number",
+                                        },
+                                    }
+                                ],
+                            },
+                            # ---------- 路径映射 ----------
+                            {
+                                "component": "VCol",
+                                "props": {"cols": 12, "md": 4},
+                                "content": [
+                                    {
+                                        "component": "VTextField",
+                                        "props": {
+                                            "model": "path_from",
+                                            "label": "STRM 路径前缀 (MP 视角)",
+                                            "placeholder": "/media/strm",
+                                        },
+                                    }
+                                ],
+                            },
+                            {
+                                "component": "VCol",
+                                "props": {"cols": 12, "md": 4},
+                                "content": [
+                                    {
+                                        "component": "VTextField",
+                                        "props": {
+                                            "model": "path_to",
+                                            "label": "STRM 路径前缀 (Emby 视角)",
+                                            "placeholder": "/data/strm",
+                                        },
+                                    }
+                                ],
+                            },
+                            # ---------- 批处理 ----------
+                            {
+                                "component": "VCol",
+                                "props": {"cols": 12, "md": 4},
+                                "content": [
+                                    {
+                                        "component": "VTextField",
+                                        "props": {
+                                            "model": "batch_quiet_seconds",
+                                            "label": "批处理静默窗口(秒)",
+                                            "type": "number",
+                                        },
+                                    }
+                                ],
+                            },
+                            {
+                                "component": "VCol",
+                                "props": {"cols": 12, "md": 4},
+                                "content": [
+                                    {
+                                        "component": "VTextField",
+                                        "props": {
+                                            "model": "batch_max_size",
+                                            "label": "批处理累计上限",
+                                            "type": "number",
+                                        },
+                                    }
+                                ],
+                            },
+                            {
+                                "component": "VCol",
+                                "props": {"cols": 12, "md": 4},
+                                "content": [
+                                    {
+                                        "component": "VTextField",
+                                        "props": {
+                                            "model": "batch_retry_limit",
+                                            "label": "失败重试上限",
+                                            "type": "number",
+                                        },
+                                    }
+                                ],
+                            },
+                        ],
+                    }
+                ],
+            }
+        ], {
+            "enabled": False,
+            "notify": True,
+            "cms_url": "",
+            "cms_token": "",
+            "cms_timeout": 30,
+            "emby_name": "",
+            "strm_root": "",
+            "scan_interval": 60,
+            "scan_settle_seconds": 30,
+            "path_from": "",
+            "path_to": "",
+            "batch_quiet_seconds": 60,
+            "batch_max_size": 1000,
+            "batch_retry_limit": 3,
+        }
 
     def get_state(self) -> bool:
         return self._config.enabled
