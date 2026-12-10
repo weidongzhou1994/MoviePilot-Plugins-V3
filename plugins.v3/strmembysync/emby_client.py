@@ -1,14 +1,8 @@
-"""
-@Date         : 2026-12-10
-@LastEditTime : 2026-12-10
-@Author       : Weidong Zhou
-@Function     : 
-"""
 from typing import Optional, Tuple
 
 from app.sdk.logging import logger
 from app.sdk.network import RequestUtils
-from app.helper.mediaserver import MediaServerHelper
+from app.sdk.services import MediaServerHelper  # ⚠️ 更新导入路径
 
 
 class EmbyClient:
