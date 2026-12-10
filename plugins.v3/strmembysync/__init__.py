@@ -27,7 +27,7 @@ class StrmEmbySync(_PluginBase):
     plugin_name = "CMS 增量同步 & Emby 精准刷新"
     plugin_desc = "触发 CMS 增量同步，扫描新生成的 STRM 文件并精准刷新 Emby 对应路径。"
     plugin_icon = "https://raw.githubusercontent.com/imaliang/MoviePilot-Plugins/main/icons/cms.png"
-    plugin_version = "0.0.3"
+    plugin_version = "0.0.1"
     plugin_author = "Weidong Zhou"
     author_url = "https://github.com/weidongzhou1994"
     plugin_config_prefix = "strmembysync_"
