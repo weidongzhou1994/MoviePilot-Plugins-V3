@@ -4,15 +4,19 @@
 @Author       : Weidong Zhou
 @Function     : CMS 增量同步 & Emby 精准刷新
 """
+"""
+@Date         : 2026-12-10
+@LastEditTime : 2026-12-11
+@Author       : Weidong Zhou
+@Function     : CMS 增量同步 & Emby 精准刷新
+"""
 import os
 from typing import Any, Dict, List, Optional, Tuple
-
-from apscheduler.triggers.interval import IntervalTrigger
 
 from app.sdk.events import Event, eventmanager
 from app.sdk.logging import logger
 from app.sdk.plugin import _PluginBase
-from app.sdk.services import MediaServerHelper  # ⚠️ 使用 V3 SDK 的导入
+from app.sdk.services import MediaServerHelper
 from app.schemas.types import EventType
 
 from .batch_manager import BatchManager
@@ -20,14 +24,14 @@ from .cms_client import CMSClient
 from .config import PluginConfig
 from .emby_client import EmbyClient
 from .path_mapper import PathMapper
-from .strm_watcher import StrmWatcher
+from .strm_calculator import StrmCalculator
 
 
 class StrmEmbySync(_PluginBase):
     plugin_name = "CMS 增量同步 & Emby 精准刷新"
-    plugin_desc = "触发 CMS 增量同步，扫描新生成的 STRM 文件并精准刷新 Emby 对应路径。"
+    plugin_desc = "触发 CMS 增量同步，精准计算 STRM 路径并打包批量刷新 Emby。"
     plugin_icon = "https://raw.githubusercontent.com/imaliang/MoviePilot-Plugins/main/icons/cms.png"
-    plugin_version = "0.0.1"
+    plugin_version = "1.0.0"
     plugin_author = "Weidong Zhou"
     author_url = "https://github.com/weidongzhou1994"
     plugin_config_prefix = "strmembysync_"
@@ -39,20 +43,21 @@ class StrmEmbySync(_PluginBase):
         self._config = PluginConfig()
         self._batch: Optional[BatchManager] = None
         self._cms: Optional[CMSClient] = None
-        self._watcher: Optional[StrmWatcher] = None
+        self._calc: Optional[StrmCalculator] = None
         self._mapper: Optional[PathMapper] = None
         self._emby: Optional[EmbyClient] = None
 
-    # ============================================================
-    # 生命周期
-    # ============================================================
     def init_plugin(self, config: dict = None):
         cfg = PluginConfig.from_dict(config or {})
         self._config = cfg
 
         self._cms = CMSClient(cfg.cms_url, cfg.cms_token, cfg.cms_timeout)
-        self._watcher = StrmWatcher(cfg.strm_root, cfg.scan_settle_seconds)
-        # 直接使用 strm_root 作为 MP 视角的前缀
+        self._calc = StrmCalculator(
+            source_prefix=cfg.source_prefix,
+            strm_root=cfg.strm_root,
+            wait_timeout=cfg.wait_timeout,
+            wait_interval=cfg.wait_interval
+        )
         self._mapper = PathMapper(cfg.strm_root, cfg.path_to)
         self._emby = EmbyClient(cfg.emby_name)
 
@@ -63,28 +68,13 @@ class StrmEmbySync(_PluginBase):
         if not cfg.enabled:
             return
 
-        self._watcher.bootstrap()
-
         self._batch = BatchManager(
-            on_batch=self._trigger_cms,
+            on_batch=self._process_batch,
             quiet_seconds=cfg.batch_quiet_seconds,
             max_size=cfg.batch_max_size,
             retry_limit=cfg.batch_retry_limit,
         )
         self._batch.start()
-
-    def get_service(self) -> List[Dict[str, Any]]:
-        if not self._config.enabled:
-            return []
-        return [
-            {
-                "id": "StrmEmbySyncScan",
-                "name": "STRM 目录扫描",
-                "trigger": IntervalTrigger(seconds=self._config.scan_interval),
-                "func": self._scan_and_refresh,
-                "kwargs": {},
-            }
-        ]
 
     def stop_service(self):
         if self._batch:
@@ -92,71 +82,76 @@ class StrmEmbySync(_PluginBase):
             self._batch = None
 
     # ============================================================
-    # 事件与业务逻辑
+    # 事件入口：拿源文件路径
     # ============================================================
     @eventmanager.register(EventType.TransferComplete)
     def on_transfer_complete(self, event: Event):
         if not self._config.enabled or not self._batch:
             return
-        if not self._is_115_transfer(event):
-            return
-        logger.info("StrmEmbySync: 收到 115 整理完成事件，入队批处理")
-        self._batch.add()
-
-    @staticmethod
-    def _is_115_transfer(event: Event) -> bool:
+        
         data = event.event_data or {}
         transfer = data.get("transferinfo")
         if not transfer:
-            return False
-        item = getattr(transfer, "target_item", None)
-        directory = getattr(transfer, "target_diritem", None)
-        storage = (
-            getattr(directory, "storage", None)
-            or getattr(item, "storage", None)
-        )
-        return storage in ("u115", "115网盘Plus", "CloudDrive储存")
-
-    def _trigger_cms(self) -> bool:
-        if not self._config.notify:
-            return True
-        return self._cms.trigger()
-
-    def _scan_and_refresh(self):
-        new_paths = self._watcher.scan_new()
-        if not new_paths:
             return
 
-        dir_map: Dict[str, List[str]] = {}
-        for mp_path in new_paths:
-            parent = os.path.dirname(mp_path)
-            dir_map.setdefault(parent, []).append(mp_path)
+        item = getattr(transfer, "target_item", None)
+        directory = getattr(transfer, "target_diritem", None)
+        storage = getattr(directory, "storage", None) or getattr(item, "storage", None)
+        
+        if storage not in ("u115", "115网盘Plus", "CloudDrive储存"):
+            return
 
-        success = 0
-        for parent_mp_dir, files in dir_map.items():
-            representative = files[0]
-            emby_path = self._mapper.map(representative)
-            try:
-                if self._emby.refresh(emby_path):
-                    success += 1
-            except Exception as e:
-                logger.error(f"StrmEmbySync: 刷新异常 {parent_mp_dir}: {e}")
+        source_path = getattr(item, "path", None)
+        if not source_path:
+            return
 
-        logger.info(
-            f"StrmEmbySync: 本轮发现 {len(new_paths)} 个新文件，"
-            f"归并为 {len(dir_map)} 个目录，成功刷新 {success} 个"
-        )
+        logger.info(f"StrmEmbySync: 收到 115 整理事件，源路径: {source_path}")
+        self._batch.add(source_path)
 
     # ============================================================
-    # V3 插件 API 与配置表单
+    # 批处理核心逻辑
+    # ============================================================
+    def _process_batch(self, source_paths: List[str]) -> List[str]:
+        # 1. 敲门：触发 CMS
+        if self._config.notify:
+            if not self._cms.trigger():
+                logger.error("StrmEmbySync: 触发 CMS 失败，整批回退重试")
+                return source_paths
+
+        # 2. 推算预期的 STRM 路径
+        expected_strm_paths = [self._calc.calculate_path(p) for p in source_paths]
+        
+        # 3. 轮询等待文件生成完毕
+        ready_strm, failed_strm = self._calc.wait_for_files(expected_strm_paths)
+
+        # 4. 批量刷新 Emby
+        if ready_strm:
+            emby_paths = [self._mapper.map(p) for p in ready_strm]
+            # 按父目录去重打包
+            unique_dirs = list({os.path.dirname(p) for p in emby_paths})
+            
+            logger.info(f"StrmEmbySync: 准备向 Emby 提交 {len(unique_dirs)} 个父目录的刷新")
+            self._emby.refresh_batch(unique_dirs)
+
+        # 5. 收集失败项，返回给 BatchManager 去重试
+        failed_sources = []
+        for src, strm in zip(source_paths, expected_strm_paths):
+            if strm in failed_strm:
+                failed_sources.append(src)
+                
+        if failed_sources:
+            logger.warning(f"StrmEmbySync: {len(failed_sources)} 个任务等待超时，将进入重试队列")
+            
+        return failed_sources
+
+    # ============================================================
+    # UI 配置
     # ============================================================
     def get_api(self) -> List[Dict[str, Any]]:
         return []
 
     def get_form(self) -> Tuple[List[dict], Dict[str, Any]]:
-        """返回配置页面。动态获取 Emby 服务器列表作为下拉选项。"""
         helper = MediaServerHelper()
-        # 直接调用 get_configs() 获取已配置的所有媒体服务器
         media_servers = [
             {"title": config.name, "value": config.name}
             for config in helper.get_configs().values()
@@ -170,44 +165,11 @@ class StrmEmbySync(_PluginBase):
                     {
                         "component": "VRow",
                         "content": [
-                            # ---------- 基础开关 ----------
-                            {
-                                "component": "VCol",
-                                "props": {"cols": 12, "md": 4},
-                                "content": [
-                                    {"component": "VSwitch", "props": {"model": "enabled", "label": "启用插件"}}
-                                ],
-                            },
-                            {
-                                "component": "VCol",
-                                "props": {"cols": 12, "md": 4},
-                                "content": [
-                                    {"component": "VSwitch", "props": {"model": "notify", "label": "触发 CMS 同步"}}
-                                ],
-                            },
-                            # ---------- CMS ----------
-                            {
-                                "component": "VCol",
-                                "props": {"cols": 12, "md": 4},
-                                "content": [
-                                    {"component": "VTextField", "props": {"model": "cms_url", "label": "CMS 地址", "placeholder": "http://cms:3000"}}
-                                ],
-                            },
-                            {
-                                "component": "VCol",
-                                "props": {"cols": 12, "md": 4},
-                                "content": [
-                                    {"component": "VTextField", "props": {"model": "cms_token", "label": "CMS Token"}}
-                                ],
-                            },
-                            {
-                                "component": "VCol",
-                                "props": {"cols": 12, "md": 4},
-                                "content": [
-                                    {"component": "VTextField", "props": {"model": "cms_timeout", "label": "CMS 请求超时(秒)", "type": "number"}}
-                                ],
-                            },
-                            # ---------- Emby 下拉列表 ----------
+                            {"component": "VCol", "props": {"cols": 12, "md": 4}, "content": [{"component": "VSwitch", "props": {"model": "enabled", "label": "启用插件"}}]},
+                            {"component": "VCol", "props": {"cols": 12, "md": 4}, "content": [{"component": "VSwitch", "props": {"model": "notify", "label": "触发 CMS 同步"}}]},
+                            {"component": "VCol", "props": {"cols": 12, "md": 4}, "content": [{"component": "VTextField", "props": {"model": "cms_url", "label": "CMS 地址", "placeholder": "http://cms:3000"}}]},
+                            {"component": "VCol", "props": {"cols": 12, "md": 4}, "content": [{"component": "VTextField", "props": {"model": "cms_token", "label": "CMS Token"}}]},
+                            {"component": "VCol", "props": {"cols": 12, "md": 4}, "content": [{"component": "VTextField", "props": {"model": "cms_timeout", "label": "CMS 请求超时(秒)", "type": "number"}}]},
                             {
                                 "component": "VCol",
                                 "props": {"cols": 12, "md": 4},
@@ -218,63 +180,20 @@ class StrmEmbySync(_PluginBase):
                                             "model": "emby_name",
                                             "label": "Emby 服务",
                                             "placeholder": "请选择 Emby 服务器",
-                                            "items": media_servers,  # ⚠️ 关键：直接注入列表
+                                            "items": media_servers,
                                             "clearable": True,
                                         },
                                     }
                                 ],
                             },
-                            # ---------- STRM 扫描与映射 ----------
-                            {
-                                "component": "VCol",
-                                "props": {"cols": 12, "md": 4},
-                                "content": [
-                                    {"component": "VTextField", "props": {"model": "strm_root", "label": "STRM 目录 (MP 视角)", "placeholder": "/media/strm"}}
-                                ],
-                            },
-                            {
-                                "component": "VCol",
-                                "props": {"cols": 12, "md": 4},
-                                "content": [
-                                    {"component": "VTextField", "props": {"model": "path_to", "label": "STRM 目录 (Emby 视角)", "placeholder": "/data/strm"}}
-                                ],
-                            },
-                            {
-                                "component": "VCol",
-                                "props": {"cols": 12, "md": 4},
-                                "content": [
-                                    {"component": "VTextField", "props": {"model": "scan_interval", "label": "STRM 扫描间隔(秒)", "type": "number"}}
-                                ],
-                            },
-                            {
-                                "component": "VCol",
-                                "props": {"cols": 12, "md": 4},
-                                "content": [
-                                    {"component": "VTextField", "props": {"model": "scan_settle_seconds", "label": "STRM 写入缓冲(秒)", "type": "number"}}
-                                ],
-                            },
-                            # ---------- 批处理 ----------
-                            {
-                                "component": "VCol",
-                                "props": {"cols": 12, "md": 4},
-                                "content": [
-                                    {"component": "VTextField", "props": {"model": "batch_quiet_seconds", "label": "批处理静默窗口(秒)", "type": "number"}}
-                                ],
-                            },
-                            {
-                                "component": "VCol",
-                                "props": {"cols": 12, "md": 4},
-                                "content": [
-                                    {"component": "VTextField", "props": {"model": "batch_max_size", "label": "批处理累计上限", "type": "number"}}
-                                ],
-                            },
-                            {
-                                "component": "VCol",
-                                "props": {"cols": 12, "md": 4},
-                                "content": [
-                                    {"component": "VTextField", "props": {"model": "batch_retry_limit", "label": "失败重试上限", "type": "number"}}
-                                ],
-                            },
+                            {"component": "VCol", "props": {"cols": 12, "md": 4}, "content": [{"component": "VTextField", "props": {"model": "source_prefix", "label": "115 源目录前缀 (MP 视角)", "placeholder": "/mnt/u115"}}]},
+                            {"component": "VCol", "props": {"cols": 12, "md": 4}, "content": [{"component": "VTextField", "props": {"model": "strm_root", "label": "STRM 生成目录 (MP 视角)", "placeholder": "/media/strm"}}]},
+                            {"component": "VCol", "props": {"cols": 12, "md": 4}, "content": [{"component": "VTextField", "props": {"model": "path_to", "label": "STRM 生成目录 (Emby 视角)", "placeholder": "/data/strm"}}]},
+                            {"component": "VCol", "props": {"cols": 12, "md": 4}, "content": [{"component": "VTextField", "props": {"model": "wait_timeout", "label": "STRM 等待超时(秒)", "type": "number"}}]},
+                            {"component": "VCol", "props": {"cols": 12, "md": 4}, "content": [{"component": "VTextField", "props": {"model": "wait_interval", "label": "STRM 轮询间隔(秒)", "type": "number"}}]},
+                            {"component": "VCol", "props": {"cols": 12, "md": 4}, "content": [{"component": "VTextField", "props": {"model": "batch_quiet_seconds", "label": "批处理静默窗口(秒)", "type": "number"}}]},
+                            {"component": "VCol", "props": {"cols": 12, "md": 4}, "content": [{"component": "VTextField", "props": {"model": "batch_max_size", "label": "批处理累计上限", "type": "number"}}]},
+                            {"component": "VCol", "props": {"cols": 12, "md": 4}, "content": [{"component": "VTextField", "props": {"model": "batch_retry_limit", "label": "失败重试上限", "type": "number"}}]},
                         ],
                     },
                     {
@@ -289,7 +208,7 @@ class StrmEmbySync(_PluginBase):
                                         "props": {
                                             "type": "info",
                                             "variant": "tonal",
-                                            "text": "提示：'STRM 目录 (MP 视角)' 既用于扫描新文件，也作为路径映射的前缀；'Emby 视角' 是同一个文件夹在 Emby 容器里的绝对路径。",
+                                            "text": "提示：基于 MP 整理事件推导出 STRM 绝对路径，轮询等待生成后，按父目录去重并批量发给 Emby 刷新。",
                                         },
                                     }
                                 ],
@@ -305,10 +224,11 @@ class StrmEmbySync(_PluginBase):
             "cms_token": "",
             "cms_timeout": 30,
             "emby_name": "",
+            "source_prefix": "",
             "strm_root": "",
             "path_to": "",
-            "scan_interval": 60,
-            "scan_settle_seconds": 30,
+            "wait_timeout": 300,
+            "wait_interval": 10,
             "batch_quiet_seconds": 60,
             "batch_max_size": 1000,
             "batch_retry_limit": 3,
@@ -318,6 +238,4 @@ class StrmEmbySync(_PluginBase):
         return self._config.enabled
 
     def get_page(self) -> List[dict]:
-        if not self._config.enabled:
-            return []
         return []

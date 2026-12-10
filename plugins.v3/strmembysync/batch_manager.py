@@ -1,6 +1,6 @@
 """
 @Date         : 2026-12-10
-@LastEditTime : 2026-12-10
+@LastEditTime : 2026-12-11
 @Author       : Weidong Zhou
 @Function     : 
 """
@@ -15,7 +15,7 @@ from app.sdk.logging import logger
 class BatchManager:
     def __init__(
         self,
-        on_batch: Callable[[], bool],
+        on_batch: Callable[[List[str]], List[str]],
         quiet_seconds: int = 60,
         max_size: int = 1000,
         retry_limit: int = 3,
@@ -25,9 +25,9 @@ class BatchManager:
         self._max_size = max_size
         self._retry_limit = retry_limit
 
-        self._event_count = 0
+        self._pending: "OrderedDict[str, None]" = OrderedDict()
         self._last_event_time = time.time()
-        self._retry_pending = False
+        self._retry_items: List[str] = []
         self._retry_count = 0
 
         self._lock = threading.Lock()
@@ -48,10 +48,12 @@ class BatchManager:
             self._thread.join(timeout=5)
         logger.info("BatchManager: 后台线程已停止")
 
-    def add(self):
-        """记录一次 CMS 相关事件（不关心具体路径）。"""
+    def add(self, source_path: str):
+        """记录一次整理事件。"""
+        if not source_path:
+            return
         with self._lock:
-            self._event_count += 1
+            self._pending[source_path] = None
             self._last_event_time = time.time()
 
     def _loop(self):
@@ -62,33 +64,45 @@ class BatchManager:
 
     def _should_flush(self) -> bool:
         with self._lock:
-            if self._retry_pending:
+            if self._retry_items:
                 return True
-            if self._event_count == 0:
+            if not self._pending:
                 return False
-            if self._event_count >= self._max_size:
+            if len(self._pending) >= self._max_size:
                 return True
             return (time.time() - self._last_event_time) >= self._quiet_seconds
 
-    def _flush(self):
+    def _take_batch(self) -> List[str]:
         with self._lock:
-            self._event_count = 0
-            self._retry_pending = False
+            if self._retry_items:
+                batch = self._retry_items
+                self._retry_items = []
+                return batch
+            batch = list(self._pending.keys())
+            self._pending.clear()
+            return batch
+
+    def _flush(self):
+        batch = self._take_batch()
+        if not batch:
+            return
+        logger.info(f"BatchManager: 触发批处理，共 {len(batch)} 项")
         try:
-            ok = self._on_batch()
+            failed = self._on_batch(batch) or []
         except Exception as e:
             logger.error(f"BatchManager: 批处理回调异常: {e}")
-            ok = False
+            failed = batch
 
-        if ok:
+        if not failed:
             self._retry_count = 0
+            logger.info("BatchManager: 批处理全部成功")
             return
 
         self._retry_count += 1
         if self._retry_count > self._retry_limit:
-            logger.error(f"BatchManager: 重试超过 {self._retry_limit} 次，放弃本批次")
+            logger.error(f"BatchManager: 重试超过 {self._retry_limit} 次，丢弃 {len(failed)} 项")
             self._retry_count = 0
             return
-        logger.warning(f"BatchManager: 第 {self._retry_count} 次重试 CMS 触发")
-        with self._lock:
-            self._retry_pending = True
+
+        logger.warning(f"BatchManager: {len(failed)} 项失败，第 {self._retry_count} 次重试")
+        self._retry_items = failed

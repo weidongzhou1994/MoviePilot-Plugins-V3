@@ -1,6 +1,6 @@
 """
 @Date         : 2026-12-10
-@LastEditTime : 2026-12-10
+@LastEditTime : 2026-12-11
 @Author       : Weidong Zhou
 @Function     : 
 """
@@ -15,7 +15,7 @@ class CMSClient:
         self._timeout = timeout
 
     def trigger(self) -> bool:
-        """触发 CMS 增量同步。CMS 会自行查询 115 生活事件，无需传入路径。"""
+        """触发 CMS 增量同步（不传路径，CMS 会自行读取 115 生活事件）。"""
         if not self._url or not self._token:
             logger.warning("CMSClient: 未配置 CMS 地址或 Token")
             return False
