@@ -4,13 +4,8 @@
 @Author       : Weidong Zhou
 @Function     : CMS 增量同步 & Emby 精准刷新
 """
-"""
-@Date         : 2026-12-10
-@LastEditTime : 2026-12-11
-@Author       : Weidong Zhou
-@Function     : CMS 增量同步 & Emby 精准刷新
-"""
 import os
+from collections.abc import Mapping
 from typing import Any, Dict, List, Optional, Tuple
 
 from app.sdk.events import Event, eventmanager
@@ -31,7 +26,7 @@ class StrmEmbySync(_PluginBase):
     plugin_name = "CMS 增量同步 & Emby 精准刷新"
     plugin_desc = "触发 CMS 增量同步，精准计算 STRM 路径并打包批量刷新 Emby。"
     plugin_icon = "https://raw.githubusercontent.com/imaliang/MoviePilot-Plugins/main/icons/cms.png"
-    plugin_version = "1.0.0"
+    plugin_version = "1.0.1"
     plugin_author = "Weidong Zhou"
     author_url = "https://github.com/weidongzhou1994"
     plugin_config_prefix = "strmembysync_"
@@ -51,7 +46,7 @@ class StrmEmbySync(_PluginBase):
         cfg = PluginConfig.from_dict(config or {})
         self._config = cfg
 
-        self._cms = CMSClient(cfg.cms_url, cfg.cms_token, cfg.cms_timeout)
+        self._cms = CMSClient(cfg.cms_url, cfg.cms_token, cfg.cms_notify_type, cfg.cms_timeout)
         self._calc = StrmCalculator(
             source_prefix=cfg.source_prefix,
             strm_root=cfg.strm_root,
@@ -82,58 +77,67 @@ class StrmEmbySync(_PluginBase):
             self._batch = None
 
     # ============================================================
-    # 事件入口：拿源文件路径
+    # 事件入口：完全对齐 cmsnotify 原版
     # ============================================================
-    @eventmanager.register(EventType.TransferComplete)
-    def on_transfer_complete(self, event: Event):
+    @staticmethod
+    def _field(value, key, default=None):
+        """只读访问 V3 模型或序列化字典。"""
+        if isinstance(value, Mapping):
+            return value.get(key, default)
+        return getattr(value, key, default)
+
+    @eventmanager.register([EventType.TransferComplete, EventType.MetadataScrape])
+    def on_file_event(self, event: Event):
         if not self._config.enabled or not self._batch:
             return
+
+        data = event.event_data
+        if not data:
+            return
+
+        source_path = None
         
-        data = event.event_data or {}
-        transfer = data.get("transferinfo")
-        if not transfer:
-            return
+        # 处理整理完成事件
+        if event.event_type == EventType.TransferComplete:
+            transfer = self._field(data, "transferinfo")
+            if not self._field(transfer, "success", False):
+                return
+            item = self._field(transfer, "target_item")
+            directory = self._field(transfer, "target_diritem")
+            storage = self._field(directory, "storage") or self._field(item, "storage")
+            if storage in ("u115", "115网盘Plus", "CloudDrive储存"):
+                source_path = self._field(item, "path")
 
-        item = getattr(transfer, "target_item", None)
-        directory = getattr(transfer, "target_diritem", None)
-        storage = getattr(directory, "storage", None) or getattr(item, "storage", None)
-        
-        if storage not in ("u115", "115网盘Plus", "CloudDrive储存"):
-            return
+        # 处理刮削完成事件
+        elif event.event_type == EventType.MetadataScrape:
+            item = self._field(data, "fileitem")
+            storage = self._field(item, "storage")
+            if storage in ("u115", "115网盘Plus", "CloudDrive储存"):
+                source_path = self._field(item, "path")
 
-        source_path = getattr(item, "path", None)
-        if not source_path:
-            return
-
-        logger.info(f"StrmEmbySync: 收到 115 整理事件，源路径: {source_path}")
-        self._batch.add(source_path)
+        if source_path:
+            logger.info(f"StrmEmbySync: 收到 115 媒体事件，源路径: {source_path}")
+            self._batch.add(source_path)
 
     # ============================================================
     # 批处理核心逻辑
     # ============================================================
     def _process_batch(self, source_paths: List[str]) -> List[str]:
-        # 1. 敲门：触发 CMS
         if self._config.notify:
             if not self._cms.trigger():
                 logger.error("StrmEmbySync: 触发 CMS 失败，整批回退重试")
                 return source_paths
 
-        # 2. 推算预期的 STRM 路径
         expected_strm_paths = [self._calc.calculate_path(p) for p in source_paths]
-        
-        # 3. 轮询等待文件生成完毕
         ready_strm, failed_strm = self._calc.wait_for_files(expected_strm_paths)
 
-        # 4. 批量刷新 Emby
         if ready_strm:
             emby_paths = [self._mapper.map(p) for p in ready_strm]
-            # 按父目录去重打包
             unique_dirs = list({os.path.dirname(p) for p in emby_paths})
             
             logger.info(f"StrmEmbySync: 准备向 Emby 提交 {len(unique_dirs)} 个父目录的刷新")
             self._emby.refresh_batch(unique_dirs)
 
-        # 5. 收集失败项，返回给 BatchManager 去重试
         failed_sources = []
         for src, strm in zip(source_paths, expected_strm_paths):
             if strm in failed_strm:
@@ -169,6 +173,23 @@ class StrmEmbySync(_PluginBase):
                             {"component": "VCol", "props": {"cols": 12, "md": 4}, "content": [{"component": "VSwitch", "props": {"model": "notify", "label": "触发 CMS 同步"}}]},
                             {"component": "VCol", "props": {"cols": 12, "md": 4}, "content": [{"component": "VTextField", "props": {"model": "cms_url", "label": "CMS 地址", "placeholder": "http://cms:3000"}}]},
                             {"component": "VCol", "props": {"cols": 12, "md": 4}, "content": [{"component": "VTextField", "props": {"model": "cms_token", "label": "CMS Token"}}]},
+                            {
+                                "component": "VCol",
+                                "props": {"cols": 12, "md": 4},
+                                "content": [
+                                    {
+                                        "component": "VSelect",
+                                        "props": {
+                                            "model": "cms_notify_type",
+                                            "label": "CMS 通知类型",
+                                            "items": [
+                                                {"title": "增量同步", "value": "lift_sync"},
+                                                {"title": "增量同步+自动整理", "value": "auto_organize"}
+                                            ]
+                                        }
+                                    }
+                                ]
+                            },
                             {"component": "VCol", "props": {"cols": 12, "md": 4}, "content": [{"component": "VTextField", "props": {"model": "cms_timeout", "label": "CMS 请求超时(秒)", "type": "number"}}]},
                             {
                                 "component": "VCol",
@@ -208,7 +229,7 @@ class StrmEmbySync(_PluginBase):
                                         "props": {
                                             "type": "info",
                                             "variant": "tonal",
-                                            "text": "提示：基于 MP 整理事件推导出 STRM 绝对路径，轮询等待生成后，按父目录去重并批量发给 Emby 刷新。",
+                                            "text": "提示：基于 MP 整理或刮削事件推导出 STRM 绝对路径，轮询等待生成后，按父目录去重并批量发给 Emby 刷新。",
                                         },
                                     }
                                 ],
@@ -222,6 +243,7 @@ class StrmEmbySync(_PluginBase):
             "notify": True,
             "cms_url": "",
             "cms_token": "",
+            "cms_notify_type": "lift_sync",
             "cms_timeout": 30,
             "emby_name": "",
             "source_prefix": "",

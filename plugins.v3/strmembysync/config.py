@@ -9,14 +9,15 @@ class PluginConfig:
     # CMS 触发
     cms_url: str = ""
     cms_token: str = ""
+    cms_notify_type: str = "lift_sync"  # 新增：通知类型
     cms_timeout: int = 30
 
     # 路径推导与等待
-    source_prefix: str = ""            # 115 源目录在 MP 里的前缀 (如 /mnt/u115)
-    strm_root: str = ""                # STRM 生成目录在 MP 里的前缀 (如 /media/strm)
-    path_to: str = ""                  # STRM 生成目录在 Emby 里的前缀 (如 /data/strm)
-    wait_timeout: int = 300            # 等待文件生成的最长秒数
-    wait_interval: int = 10            # 轮询间隔秒数
+    source_prefix: str = ""
+    strm_root: str = ""
+    path_to: str = ""
+    wait_timeout: int = 300
+    wait_interval: int = 10
 
     # Emby
     emby_name: str = ""
@@ -34,6 +35,7 @@ class PluginConfig:
             notify=bool(raw.get("notify", True)),
             cms_url=str(raw.get("cms_url") or "").rstrip("/"),
             cms_token=str(raw.get("cms_token") or ""),
+            cms_notify_type=str(raw.get("cms_notify_type") or "lift_sync"),
             cms_timeout=int(raw.get("cms_timeout") or 30),
             source_prefix=str(raw.get("source_prefix") or "").rstrip("/"),
             strm_root=str(raw.get("strm_root") or "").rstrip("/"),
