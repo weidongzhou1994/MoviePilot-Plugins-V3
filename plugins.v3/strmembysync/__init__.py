@@ -123,20 +123,34 @@ class StrmEmbySync(_PluginBase):
     # ============================================================
     # 定时扫描 STRM 目录 → 刷新 Emby
     # ============================================================
+    import os
+
     def _scan_and_refresh(self):
         new_paths = self._watcher.scan_new()
         if not new_paths:
             return
 
-        success = 0
+        # 按父目录归并：同一目录下的多个文件只刷新一次
+        dir_map = {}
         for mp_path in new_paths:
+            parent = os.path.dirname(mp_path)
+            dir_map.setdefault(parent, []).append(mp_path)
+
+        success = 0
+        for parent_mp_dir, files in dir_map.items():
+            # 用该目录下第一个文件作为代表，映射到 Emby 视角后刷新
+            representative = files[0]
+            emby_path = self._mapper.map(representative)
             try:
-                emby_path = self._mapper.map(mp_path)
                 if self._emby.refresh(emby_path):
                     success += 1
             except Exception as e:
-                logger.error(f"StrmEmbySync: 刷新 Emby 异常 {mp_path}: {e}")
-        logger.info(f"StrmEmbySync: 本轮刷新完成，成功 {success}/{len(new_paths)}")
+                logger.error(f"StrmEmbySync: 刷新异常 {parent_mp_dir}: {e}")
+
+        logger.info(
+            f"StrmEmbySync: 本轮发现 {len(new_paths)} 个新文件，"
+        f"归并为 {len(dir_map)} 个目录，成功刷新 {success} 个"
+    )
 
     # ============================================================
     # UI
