@@ -70,12 +70,13 @@
     "name": "CMS 增量同步 & Emby 精准刷新",
     "description": "115 整理完成后触发 CMS 增量同步，扫描新生成的 STRM 文件并精准刷新 Emby 对应路径。",
     "labels": "媒体库",
-    "version": "0.0.1",
+    "version": "0.0.2",
     "icon": "https://raw.githubusercontent.com/imaliang/MoviePilot-Plugins/main/icons/cms.png",
     "author": "Weidong Zhou",
     "level": 1,
     "system_version": ">=3.0.0",
     "history": {
+      "v0.0.2": "修复问题",
       "v0.0.1": "批处理触发 CMS 增量同步，扫描 STRM 目录发现新文件，路径映射后调用 Emby /Library/Media/Updated 精准刷新。"
     },
     "release": true
