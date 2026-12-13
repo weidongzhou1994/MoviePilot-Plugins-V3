@@ -6,6 +6,7 @@ from threading import RLock
 from typing import List, Tuple, Dict, Any
 
 from apscheduler.triggers.cron import CronTrigger
+from p115client import P115Client, tool
 
 from app.sdk.events import Event, eventmanager
 from app.schemas.types import EventType
@@ -33,6 +34,8 @@ class CenterStrmTrigger(_PluginBase):
         self._lock = RLock()
         self._enabled = False
         self._license = ""
+        self._p115_cookie = ""
+        self._p115_client = None
         self._cms_notify_type = "lift_sync"
         self._cms_domain = ""
         self._cms_api_token = ""
@@ -48,6 +51,10 @@ class CenterStrmTrigger(_PluginBase):
         with self._lock:
             self._enabled = bool(config.get("enabled", False))
             self._license = config.get("license", "")
+            p115_cookie = (config.get("p115_cookie") or "").strip()
+            if p115_cookie != self._p115_cookie:
+                self._p115_client = None
+            self._p115_cookie = p115_cookie
             self._cms_notify_type = config.get("cms_notify_type") or "lift_sync"
             self._cms_domain = (config.get("cms_domain") or "").strip().rstrip("/")
             self._cms_api_token = config.get("cms_api_token") or ""
@@ -113,6 +120,12 @@ class CenterStrmTrigger(_PluginBase):
                     {
                         "component": "VRow",
                         "content": [
+                            {"component": "VCol", "props": {"cols": 12}, "content": [{"component": "VTextField", "props": {"model": "p115_cookie", "label": "115 Cookie（用于查询文件 SHA1）", "type": "password"}}]}
+                        ]
+                    },
+                    {
+                        "component": "VRow",
+                        "content": [
                             {"component": "VCol", "props": {"cols": 12, "md": 6}, "content": [{"component": "VTextField", "props": {"model": "cms_domain", "label": "CMS地址"}}]},
                             {"component": "VCol", "props": {"cols": 12, "md": 6}, "content": [{"component": "VTextField", "props": {"model": "cms_api_token", "label": "CMS_API_TOKEN"}}]}
                         ]
@@ -136,6 +149,7 @@ class CenterStrmTrigger(_PluginBase):
         return schema, {
             "enabled": self._enabled,
             "license": self._license,
+            "p115_cookie": self._p115_cookie,
             "overwrite": self._overwrite,
             "cms_notify_type": self._cms_notify_type,
             "cms_api_token": self._cms_api_token,
@@ -151,6 +165,30 @@ class CenterStrmTrigger(_PluginBase):
         if isinstance(value, Mapping):
             return value.get(key, default)
         return getattr(value, key, default)
+
+    def _get_p115_sha1(self, cloud_path: str) -> str:
+        """通过 p115client 查询 115 云端文件的 SHA1。"""
+        if not self._p115_cookie:
+            logger.warning("未配置 115 Cookie，无法查询文件 SHA1")
+            return ""
+        try:
+            if self._p115_client is None:
+                self._p115_client = P115Client(self._p115_cookie)
+            file_id = tool.attr.get_id_to_path(
+                self._p115_client,
+                path=cloud_path,
+                ensure_file=True,
+                is_posixpath=True,
+                refresh=True,
+            )
+            if not file_id:
+                logger.warning(f"p115client 未找到云端文件：{cloud_path}")
+                return ""
+            info = tool.attr.get_info(self._p115_client, id=file_id)
+            return str(info.get("sha1") or "").strip() if isinstance(info, Mapping) else ""
+        except Exception as error:
+            logger.warning(f"p115client 查询 SHA1 失败：{type(error).__name__}")
+            return ""
 
     @eventmanager.register([EventType.TransferComplete, EventType.MetadataScrape])
     def monitor(self, event: Event):
@@ -191,11 +229,14 @@ class CenterStrmTrigger(_PluginBase):
                 logger.warning(f"【事件跳过】非目标 115 存储类型 (当前: {storage})")
                 return
 
-            sha1 = self._field(item, "hash") or self._field(data, "hash")
             dest_path = self._field(item, "path") or self._field(data, "path")
+            if not dest_path:
+                logger.warning("【事件跳过】未提取到 115 云端文件路径")
+                return
+            sha1 = self._get_p115_sha1(dest_path)
             
-            if not sha1 or not dest_path:
-                logger.warning(f"【事件跳过】未提取到 SHA1 ({sha1}) 或 路径 ({dest_path})")
+            if not sha1:
+                logger.warning(f"【事件跳过】未能从 p115client 获取文件 SHA1：{dest_path}")
                 return
                 
             mapped_path = self._map_path(dest_path)
