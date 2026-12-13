@@ -217,7 +217,7 @@ class CenterStrmTrigger(_PluginBase):
             else:
                 return
                 
-            logger.info(f"【事件捕获】收到整理/刮削事件，存储类型标识: {storage}, 文件信息: {self._field(item, 'orig')}")
+            logger.info(f"【事件捕获】收到整理/刮削事件，存储类型标识: {storage}")
 
             if storage not in ("u115", "115网盘Plus", "CloudDrive储存"):
                 logger.warning(f"【事件跳过】非目标 115 存储类型 (当前: {storage})")
@@ -225,12 +225,12 @@ class CenterStrmTrigger(_PluginBase):
 
             dest_path = self._field(item, "path") or self._field(data, "path")
             if not dest_path:
-                logger.warning("【事件跳过】未提取到 115 云端文件路径")
+                logger.warning("【事件捕获】成功提取到 115 云端文件路径")
                 return
             sha1 = self._get_p115_sha1(dest_path)
-            
+            logger.info(f"【事件跳过】未能从 p115client 获取文件 SHA1：{dest_path}")
             if not sha1:
-                logger.warning(f"【事件跳过】未能从 p115client 获取文件 SHA1：{dest_path}")
+                logger.warning(f"【事件跳过】成功从 p115client 获取文件 SHA1：{dest_path}")
                 return
                 
             mapped_path = self._map_path(dest_path)
