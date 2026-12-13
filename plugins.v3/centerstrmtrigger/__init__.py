@@ -203,12 +203,6 @@ class CenterStrmTrigger(_PluginBase):
                 
             data = event.event_data
             item = None
-
-            logger.info(f"\n===== DEBUG 事件原始信息 =====")
-            logger.info(f"event_type: {event.event_type}")
-            logger.info(f"event: {event}")
-            data = event.event_data
-            logger.info(f"event_data 原始: {data}")
             
             if event.event_type == EventType.TransferComplete:
                 transfer = self._field(data, "transferinfo")
