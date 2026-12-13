@@ -1,5 +1,5 @@
 import logging
-from typing import Optional, Any
+from typing import Optional, Any, List, Dict
 
 try:
     from p115center import P115Center
@@ -15,20 +15,23 @@ class CenterClient:
         if P115Center and self.license:
             self.client = P115Center(license=self.license, file_path="")
         elif not P115Center:
-            logger.error("未安装 p115center-sdk，请等待依赖自动安装或重启容器。")
+            logger.error("未安装 p115center-sdk。")
 
-    def fetch_mediainfo_by_sha1(self, sha1: str) -> Optional[Any]:
-        if not self.client:
-            return None
+    def fetch_mediainfo_batch(self, sha1_list: List[str]) -> Dict[str, Any]:
+        """
+        批量向中心化服务器请求元数据
+        返回格式: {sha1: mediainfo_data}
+        """
+        if not self.client or not sha1_list:
+            return {}
         try:
-            result = self.client.download_emby_mediainfo_data([sha1])
-            data = result.get(sha1.upper())
-            if data:
-                logger.info(f"中心化服务成功命中 SHA1: {sha1}")
-                return data
-            else:
-                logger.debug(f"中心化服务未收录 SHA1: {sha1}")
-                return None
+            # SDK 底层支持传入列表，实现批量查询
+            result = self.client.download_emby_mediainfo_data(sha1_list)
+            
+            # 过滤掉 None 的数据，只保留查到的
+            valid_result = {k: v for k, v in result.items() if v is not None}
+            logger.info(f"批量查询完成: 请求 {len(sha1_list)} 个，命中 {len(valid_result)} 个")
+            return valid_result
         except Exception as e:
-            logger.error(f"请求中心化服务失败: {e}")
-            return None
+            logger.error(f"批量请求中心化服务失败: {e}")
+            return {}
