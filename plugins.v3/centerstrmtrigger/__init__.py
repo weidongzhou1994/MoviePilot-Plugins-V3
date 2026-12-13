@@ -23,7 +23,7 @@ class CenterStrmTrigger(_PluginBase):
     plugin_name = "中心化STRM触发器"
     plugin_desc = "监听115整理或刮削事件，静默防抖后批量补全元数据并通知CMS生成STRM"
     plugin_icon = "https://raw.githubusercontent.com/jxxghp/MoviePilot-Plugins/main/icons/cloud.png"
-    plugin_version = "1.0.0"
+    plugin_version = "0.0.1"
     plugin_author = "Weidong Zhou"
     author_url = ""
     plugin_config_prefix = "centerstrmtrigger_"
