@@ -66,7 +66,7 @@
     },
     "release": true
   },
-    "CenterStrmTrigger": {
+  "CenterStrmTrigger": {
     "name": "中心化STRM触发器",
     "description": "仅针对115云盘文件，按SHA1补全X-mediainfo.json，并通知CMS生成STRM。",
     "labels": "工具,115,STRM",
