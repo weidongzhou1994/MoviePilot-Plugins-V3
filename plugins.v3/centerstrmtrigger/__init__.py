@@ -1,17 +1,18 @@
 import os
 import time
+import json
 from collections.abc import Mapping
 from threading import RLock
 from typing import List, Tuple, Dict, Any
-import json
 
 from apscheduler.triggers.cron import CronTrigger
 
 from app.sdk.events import Event, eventmanager
 from app.schemas.types import EventType
 from app.sdk.network import RequestUtils
-from app.sdk.logging import logger
 from app.sdk.plugin import _PluginBase
+# 框架自带的 logger，会自动生成对应的日志文件
+from app.sdk.logging import logger
 
 from .center_client import CenterClient
 from .storage import MediainfoStorage
@@ -22,7 +23,7 @@ class CenterStrmTrigger(_PluginBase):
 
     plugin_name = "中心化STRM触发器"
     plugin_desc = "监听115整理或刮削事件，静默防抖后批量补全元数据并通知CMS生成STRM"
-    plugin_icon = "https://raw.githubusercontent.com/jxxghp/MoviePilot-Plugins/main/icons/cloud.png"
+    plugin_icon = "https://raw.githubusercontent.com/imaliang/MoviePilot-Plugins/main/icons/cms.png"
     plugin_version = "0.0.1"
     plugin_author = "Weidong Zhou"
     author_url = ""
@@ -69,6 +70,10 @@ class CenterStrmTrigger(_PluginBase):
             self._batch_queue.clear()
             self._last_event_time = 0
             self._wait_notify_count = 0
+            
+            # ================= 关键的一行 =================
+            logger.info("中心化STRM触发器插件已启动，等待媒体事件...")
+            # ==============================================
 
     def get_state(self) -> bool:
         return self._enabled
