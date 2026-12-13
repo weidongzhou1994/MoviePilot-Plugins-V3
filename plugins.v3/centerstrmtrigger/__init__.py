@@ -11,7 +11,6 @@ from app.sdk.events import Event, eventmanager
 from app.schemas.types import EventType
 from app.sdk.network import RequestUtils
 from app.sdk.plugin import _PluginBase
-# 框架自带的 logger，会自动生成对应的日志文件
 from app.sdk.logging import logger
 
 from .center_client import CenterClient
@@ -19,8 +18,6 @@ from .storage import MediainfoStorage
 
 
 class CenterStrmTrigger(_PluginBase):
-    """利用静默调度，批量查询115元数据并通知CMS生成STRM。"""
-
     plugin_name = "中心化STRM触发器"
     plugin_desc = "监听115整理或刮削事件，静默防抖后批量补全元数据并通知CMS生成STRM"
     plugin_icon = "https://raw.githubusercontent.com/imaliang/MoviePilot-Plugins/main/icons/cms.png"
@@ -42,7 +39,6 @@ class CenterStrmTrigger(_PluginBase):
         self._overwrite = True
         self._path_mapping: Dict[str, str] = {}
         
-        # 批处理队列状态
         self._batch_queue: List[Tuple[str, str]] = []
         self._last_event_time = 0
         self._wait_notify_count = 0
@@ -71,15 +67,13 @@ class CenterStrmTrigger(_PluginBase):
             self._last_event_time = 0
             self._wait_notify_count = 0
             
-            # ================= 关键的一行 =================
-            logger.info("中心化STRM触发器插件已启动，等待媒体事件...")
-            # ==============================================
+            # 打印启动状态，方便排错
+            logger.info(f"中心化STRM触发器插件已启动 (启用状态: {self._enabled}, 授权码已填: {bool(self._license)}, CMS已填: {bool(self._cms_domain)})")
 
     def get_state(self) -> bool:
         return self._enabled
 
     def get_service(self) -> List[Dict[str, Any]]:
-        """注册每分钟执行一次的静默检查任务"""
         if self._enabled:
             return [{
                 "id": "CenterStrmTrigger",
@@ -99,7 +93,6 @@ class CenterStrmTrigger(_PluginBase):
 
     def get_form(self) -> Tuple[List[dict], Dict[str, Any]]:
         mapping_str = json.dumps(self._path_mapping, indent=2, ensure_ascii=False) if self._path_mapping else '{\n  "/电影": "/mnt/115/电影"\n}'
-        
         schema = [
             {
                 "component": "VForm",
@@ -135,12 +128,6 @@ class CenterStrmTrigger(_PluginBase):
                         "content": [
                             {"component": "VCol", "props": {"cols": 12}, "content": [{"component": "VTextarea", "props": {"model": "path_mapping", "label": "路径映射 (JSON格式)", "rows": 5, "auto-grow": True, "hint": "将云端路径映射为本地真实挂载路径", "persistent-hint": True}}]}
                         ]
-                    },
-                    {
-                        "component": "VRow",
-                        "content": [
-                            {"component": "VCol", "props": {"cols": 12}, "content": [{"component": "VAlert", "props": {"type": "info", "variant": "tonal", "text": "收到云盘整理/刮削事件后，会有1分钟静默等待。静默后将批量查询中心化元数据并写入 JSON，最后通知 CMS 进行 STRM 生成。"}}]}
-                        ]
                     }
                 ]
             }
@@ -170,7 +157,10 @@ class CenterStrmTrigger(_PluginBase):
         if not event:
             return
         with self._lock:
-            if not self._enabled or not self._license or not self._cms_domain:
+            if not self._enabled:
+                return
+            if not self._license or not self._cms_domain:
+                logger.warning("【事件跳过】未配置 License 或 CMS 地址")
                 return
                 
             data = event.event_data
@@ -189,13 +179,17 @@ class CenterStrmTrigger(_PluginBase):
             else:
                 return
                 
+            logger.info(f"【事件捕获】收到整理/刮削事件，存储类型标识: {storage}")
+
             if storage not in ("u115", "115网盘Plus", "CloudDrive储存"):
+                logger.warning(f"【事件跳过】非目标 115 存储类型 (当前: {storage})")
                 return
 
             sha1 = self._field(item, "hash") or self._field(data, "hash")
             dest_path = self._field(item, "path") or self._field(data, "path")
             
             if not sha1 or not dest_path:
+                logger.warning(f"【事件跳过】未提取到 SHA1 ({sha1}) 或 路径 ({dest_path})")
                 return
                 
             mapped_path = self._map_path(dest_path)
@@ -211,7 +205,6 @@ class CenterStrmTrigger(_PluginBase):
             self._last_event_time = int(time.time())
 
     def _process_batch(self):
-        """静默超过60秒或累计超过1000次事件后统一处理"""
         with self._lock:
             if not self._enabled or not self._batch_queue:
                 return
@@ -220,12 +213,10 @@ class CenterStrmTrigger(_PluginBase):
 
             logger.info(f"【批次开始】静默检查通过，开始处理 {len(self._batch_queue)} 个文件的元数据...")
             
-            # 1. 批量查中心化服务
             sha1_list = list(set([task[0] for task in self._batch_queue]))
             center = CenterClient(license=self._license)
             mediainfo_map = center.fetch_mediainfo_batch(sha1_list)
             
-            # 2. 落盘
             if mediainfo_map:
                 storage_handler = MediainfoStorage()
                 success_count = 0
@@ -238,7 +229,6 @@ class CenterStrmTrigger(_PluginBase):
             else:
                 logger.warning("中心化服务未查到任何元数据，跳过落盘。")
 
-            # 3. 无条件通知 CMS 生成 STRM
             if self._cms_domain and self._cms_api_token:
                 try:
                     response = RequestUtils(timeout=30).get_res(
@@ -267,7 +257,6 @@ class CenterStrmTrigger(_PluginBase):
             self._clear_queue()
 
     def _map_path(self, original_path: str) -> str:
-        """将云端路径映射为本地 STRM 路径"""
         if not self._path_mapping:
             base, _ = os.path.splitext(original_path)
             return f"{base}.strm"
