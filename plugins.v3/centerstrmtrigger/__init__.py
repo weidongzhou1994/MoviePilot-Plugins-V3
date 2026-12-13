@@ -17,7 +17,7 @@ class CenterStrmTrigger(_PluginBase):
     plugin_name = "中心化STRM触发器"
     plugin_desc = "全链路批处理：收集115文件，批量查元数据，批量落盘，最后触发CMS"
     plugin_icon = ""
-    plugin_version = "0.0.3"
+    plugin_version = "0.0.1"
     plugin_author = "Weidong Zhou"
     author_url = ""
     plugin_config_prefix = "centerstrmtrigger_"
