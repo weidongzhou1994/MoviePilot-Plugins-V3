@@ -16,7 +16,7 @@ class CenterStrmTrigger(_PluginBase):
     plugin_name = "中心化STRM触发器"
     plugin_desc = "仅针对115云盘文件，按SHA1补全X-mediainfo.json，并通知CMS生成STRM"
     plugin_icon = ""
-    plugin_version = "1.3.2"
+    plugin_version = "0.0.1"
     plugin_author = "you"
     author_url = ""
     plugin_config_prefix = "centerstrmtrigger_"
