@@ -72,7 +72,7 @@
     "labels": "工具,115,STRM",
     "version": "0.0.1",
     "icon": "https://raw.githubusercontent.com/imaliang/MoviePilot-Plugins/main/icons/cms.png",
-    "author": "you",
+    "author": "Weidong Zhou",
     "level": 1,
     "system_version": ">=3.0.0",
     "history": {
