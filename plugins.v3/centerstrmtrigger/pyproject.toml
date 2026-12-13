@@ -1,0 +1,8 @@
+[project]
+name = "centerstrmtrigger"
+version = "1.1.0"
+description = "通过115中心化服务补全元数据，并触发CMS生成STRM"
+dependencies = [
+    "p115center-sdk",
+    "requests",
+]
