@@ -16,7 +16,7 @@ class CenterStrmTrigger(_PluginBase):
     plugin_name = "中心化STRM触发器"
     plugin_desc = "仅针对115云盘文件，按SHA1补全X-mediainfo.json，并通知CMS生成STRM"
     plugin_icon = ""
-    plugin_version = "1.3.1"
+    plugin_version = "1.3.2"
     plugin_author = "you"
     author_url = ""
     plugin_config_prefix = "centerstrmtrigger_"
@@ -40,7 +40,6 @@ class CenterStrmTrigger(_PluginBase):
         self._cms_sync_type = config.get("cms_sync_type", "lift_sync")
         self._overwrite = bool(config.get("overwrite", True))
         
-        # 处理 path_mapping (前端传过来是字符串，需要转成字典)
         mapping_data = config.get("path_mapping", "{}")
         if isinstance(mapping_data, str):
             try:
@@ -62,75 +61,147 @@ class CenterStrmTrigger(_PluginBase):
         return []
 
     def get_form(self) -> Tuple[List[dict], Dict[str, Any]]:
-        """
-        返回 Vuetify 表单 Schema 和默认数据
-        """
-        # 如果字典为空，给个默认的模板方便用户填写
         mapping_str = json.dumps(self._path_mapping, indent=2, ensure_ascii=False) if self._path_mapping else '{\n  "/电影": "/mnt/115/电影"\n}'
         
         schema = [
+            # 第一行：总开关
             {
-                "component": "VSwitch",
-                "props": {
-                    "model": "enabled",
-                    "title": "启用插件",
-                    "subtitle": "开启后将监听115整理完成事件"
-                }
+                "component": "VRow",
+                "content": [
+                    {
+                        "component": "VCol",
+                        "props": {"cols": 12},
+                        "content": [
+                            {
+                                "component": "VSwitch",
+                                "props": {
+                                    "model": "enabled",
+                                    "title": "启用插件",
+                                    "subtitle": "开启后将监听115整理完成事件并自动补全元数据"
+                                }
+                            }
+                        ]
+                    }
+                ]
             },
+            # 第二行：License
             {
-                "component": "VTextField",
-                "props": {
-                    "model": "license",
-                    "label": "115中心化服务 License",
-                    "placeholder": "请输入你的授权码",
-                    "type": "password"
-                }
+                "component": "VRow",
+                "content": [
+                    {
+                        "component": "VCol",
+                        "props": {"cols": 12},
+                        "content": [
+                            {
+                                "component": "VTextField",
+                                "props": {
+                                    "model": "license",
+                                    "label": "115中心化服务 License",
+                                    "placeholder": "请输入你的授权码",
+                                    "type": "password",
+                                    "persistent-hint": True,
+                                    "hint": "填错会导致无法从中心服务器获取元数据"
+                                }
+                            }
+                        ]
+                    }
+                ]
             },
+            # 第三行：CMS 地址 + Token (左右分栏)
             {
-                "component": "VTextField",
-                "props": {
-                    "model": "cms_url",
-                    "label": "CMS 地址",
-                    "placeholder": "例如 http://192.168.1.100:9527"
-                }
+                "component": "VRow",
+                "content": [
+                    {
+                        "component": "VCol",
+                        "props": {"cols": 12, "md": 8},
+                        "content": [
+                            {
+                                "component": "VTextField",
+                                "props": {
+                                    "model": "cms_url",
+                                    "label": "CMS 地址",
+                                    "placeholder": "例如 http://192.168.1.100:9527"
+                                }
+                            }
+                        ]
+                    },
+                    {
+                        "component": "VCol",
+                        "props": {"cols": 12, "md": 4},
+                        "content": [
+                            {
+                                "component": "VTextField",
+                                "props": {
+                                    "model": "cms_token",
+                                    "label": "CMS API Token",
+                                    "placeholder": "cloud_media_sync"
+                                }
+                            }
+                        ]
+                    }
+                ]
             },
+            # 第四行：同步模式 + 覆盖开关 (左右分栏)
             {
-                "component": "VTextField",
-                "props": {
-                    "model": "cms_token",
-                    "label": "CMS API Token",
-                    "placeholder": "cloud_media_sync"
-                }
+                "component": "VRow",
+                "content": [
+                    {
+                        "component": "VCol",
+                        "props": {"cols": 12, "md": 6},
+                        "content": [
+                            {
+                                "component": "VSelect",
+                                "props": {
+                                    "model": "cms_sync_type",
+                                    "label": "CMS 同步模式",
+                                    "items": [
+                                        {"title": "增量同步 (lift_sync)", "value": "lift_sync"},
+                                        {"title": "自动整理 (auto_organize)", "value": "auto_organize"}
+                                    ]
+                                }
+                            }
+                        ]
+                    },
+                    {
+                        "component": "VCol",
+                        "props": {"cols": 12, "md": 6},
+                        "content": [
+                            {
+                                "component": "VSwitch",
+                                "props": {
+                                    "model": "overwrite",
+                                    "title": "覆盖已有元数据",
+                                    "subtitle": "若目标目录已存在 JSON 文件是否覆盖",
+                                    "hide-details": False
+                                }
+                            }
+                        ]
+                    }
+                ]
             },
+            # 第五行：路径映射大文本框
             {
-                "component": "VSelect",
-                "props": {
-                    "model": "cms_sync_type",
-                    "label": "CMS 同步模式",
-                    "items": [
-                        {"title": "增量同步 (lift_sync)", "value": "lift_sync"},
-                        {"title": "自动整理 (auto_organize)", "value": "auto_organize"}
-                    ]
-                }
-            },
-            {
-                "component": "VSwitch",
-                "props": {
-                    "model": "overwrite",
-                    "title": "覆盖已有元数据",
-                    "subtitle": "如果目标目录下已存在 X-mediainfo.json 是否覆盖"
-                }
-            },
-            {
-                "component": "VTextarea",
-                "props": {
-                    "model": "path_mapping",
-                    "label": "路径映射 (JSON格式)",
-                    "placeholder": '{\n  "/电影": "/mnt/115/电影"\n}',
-                    "rows": 5,
-                    "hint": "左边是云端路径，右边是本地真实挂载路径（给神医读的路径）",
-                    "persistent-hint": True
-                }
+                "component": "VRow",
+                "content": [
+                    {
+                        "component": "VCol",
+                        "props": {"cols": 12},
+                        "content": [
+                            {
+                                "component": "VTextarea",
+                                "props": {
+                                    "model": "path_mapping",
+                                    "label": "路径映射 (JSON格式)",
+                                    "placeholder": '{\n  "/电影": "/mnt/115/电影"\n}',
+                                    "rows": 6,
+                                    "auto-grow": True,
+                                    "hint": "左边是云端路径，右边是本地真实挂载路径（给神医读的路径）",
+                                    "persistent-hint": True
+                                }
+                            }
+                        ]
+                    }
+                ]
             }
         ]
 
@@ -176,6 +247,7 @@ class CenterStrmTrigger(_PluginBase):
         storage = self._field(directory, "storage") or self._field(item, "storage")
 
         if storage not in ("u115", "115网盘Plus", "CloudDrive储存"):
+            logger.debug(f"非目标存储类型（当前: {storage}），忽略。")
             return
 
         sha1 = (
@@ -190,17 +262,20 @@ class CenterStrmTrigger(_PluginBase):
         )
 
         if not sha1 or not dest_path:
+            logger.debug("未提取到 SHA1 或目标路径，跳过。")
             return
 
         logger.info(f"【中心化触发器】捕获到 115 媒体: {self._field(item, 'name')}，SHA1: {sha1}")
 
         mapped_path = self._map_path(dest_path)
         if not mapped_path:
+            logger.error(f"路径映射失败，原路径: {dest_path}")
             return
 
         center = CenterClient(license=self._license)
         mediainfo = center.fetch_mediainfo_by_sha1(sha1)
         if not mediainfo:
+            logger.warning(f"中心化服务未找到 SHA1 [{sha1}] 的元数据。")
             return
 
         storage_handler = MediainfoStorage()
