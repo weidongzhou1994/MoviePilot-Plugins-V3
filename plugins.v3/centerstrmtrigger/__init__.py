@@ -1,4 +1,3 @@
-import time
 from collections.abc import Mapping
 from typing import Any, Dict, List, Tuple
 
@@ -15,9 +14,15 @@ from .storage import MediainfoStorage
 class CenterStrmTrigger(_PluginBase):
     plugin_name = "中心化STRM触发器"
     plugin_desc = "仅针对115云盘文件，按SHA1补全X-mediainfo.json，并通知CMS生成STRM"
+    plugin_icon = ""
     plugin_version = "0.0.1"
+    plugin_author = "Weidong Zhou"
+    author_url = ""
     plugin_config_prefix = "centerstrmtrigger_"
+    plugin_order = 20
+    auth_level = 1
 
+    # 配置变量
     _enabled = False
     _license = ""
     _cms_url = ""
@@ -36,15 +41,38 @@ class CenterStrmTrigger(_PluginBase):
         self._overwrite = bool(config.get("overwrite", True))
         self._path_mapping = config.get("path_mapping", {})
 
+    # ================= 必须实现的基础方法 =================
     def get_state(self) -> bool:
         return self._enabled
 
+    @staticmethod
+    def get_command() -> List[Dict[str, Any]]:
+        return []
+
+    def get_api(self) -> List[Dict[str, Any]]:
+        return []
+
     def get_form(self) -> Tuple[List[dict], Dict[str, Any]]:
-        return [], {}
+        return [], {
+            "enabled": self._enabled,
+            "license": self._license,
+            "cms_url": self._cms_url,
+            "cms_token": self._cms_token,
+            "cms_sync_type": self._cms_sync_type,
+            "overwrite": self._overwrite,
+            "path_mapping": self._path_mapping
+        }
+
+    def get_page(self) -> List[dict]:
+        return []
+
+    def stop_service(self):
+        pass
+    # ======================================================
 
     @staticmethod
     def _field(value, key, default=None):
-        """安全读取 V3 模型属性或字典字段，与 cmsnotify 同款辅助函数。"""
+        """安全读取 V3 模型属性或字典字段"""
         if isinstance(value, Mapping):
             return value.get(key, default)
         return getattr(value, key, default)
@@ -59,7 +87,7 @@ class CenterStrmTrigger(_PluginBase):
         if not data:
             return
 
-        # === 核心逻辑：严格对标 cmsnotify 的存储类型判断 ===
+        # 核心逻辑：严格对标 cmsnotify 的存储类型判断
         transfer = self._field(data, "transferinfo")
         if not self._field(transfer, "success", False):
             return
@@ -71,7 +99,6 @@ class CenterStrmTrigger(_PluginBase):
         if storage not in ("u115", "115网盘Plus", "CloudDrive储存"):
             logger.debug(f"非目标存储类型（当前: {storage}），忽略。")
             return
-        # =================================================
 
         # 提取 SHA1 与 目标路径
         sha1 = (
