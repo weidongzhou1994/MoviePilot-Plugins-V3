@@ -165,6 +165,12 @@ class CenterStrmTrigger(_PluginBase):
                 
             data = event.event_data
             item = None
+
+            logger.info(f"\n===== DEBUG 事件原始信息 =====")
+            logger.info(f"event_type: {event.event_type}")
+            logger.info(f"event: {event}")
+            data = event.event_data
+            logger.info(f"event_data 原始: {json.dumps(data, default=lambda x: vars(x), ensure_ascii=False, indent=2)}")
             
             if event.event_type == EventType.TransferComplete:
                 transfer = self._field(data, "transferinfo")
@@ -179,7 +185,7 @@ class CenterStrmTrigger(_PluginBase):
             else:
                 return
                 
-            logger.info(f"【事件捕获】收到整理/刮削事件，存储类型标识: {storage}")
+            logger.info(f"【事件捕获】收到整理/刮削事件，存储类型标识: {storage}, 文件信息: {self._field(item, 'orig')}")
 
             if storage not in ("u115", "115网盘Plus", "CloudDrive储存"):
                 logger.warning(f"【事件跳过】非目标 115 存储类型 (当前: {storage})")
