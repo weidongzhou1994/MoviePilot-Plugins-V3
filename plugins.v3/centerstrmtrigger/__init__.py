@@ -17,7 +17,7 @@ class CenterStrmTrigger(_PluginBase):
     plugin_desc = "仅针对115云盘文件，按SHA1补全X-mediainfo.json，并通知CMS生成STRM"
     plugin_icon = ""
     plugin_version = "0.0.1"
-    plugin_author = "you"
+    plugin_author = "Weidong Zhou"
     author_url = ""
     plugin_config_prefix = "centerstrmtrigger_"
     plugin_order = 20
@@ -64,27 +64,45 @@ class CenterStrmTrigger(_PluginBase):
         mapping_str = json.dumps(self._path_mapping, indent=2, ensure_ascii=False) if self._path_mapping else '{\n  "/电影": "/mnt/115/电影"\n}'
         
         schema = [
-            # 第一行：总开关
+            # 第一行：基础配置 (2列)
             {
                 "component": "VRow",
                 "content": [
                     {
                         "component": "VCol",
-                        "props": {"cols": 12},
+                        "props": {"cols": 12, "md": 6},
                         "content": [
                             {
                                 "component": "VSwitch",
                                 "props": {
                                     "model": "enabled",
-                                    "title": "启用插件",
-                                    "subtitle": "开启后将监听115整理完成事件并自动补全元数据"
+                                    "label": "启用插件",
+                                    "messages": "开启后监听115事件",
+                                    "hide-details": False,
+                                    "color": "primary"
+                                }
+                            }
+                        ]
+                    },
+                    {
+                        "component": "VCol",
+                        "props": {"cols": 12, "md": 6},
+                        "content": [
+                            {
+                                "component": "VSwitch",
+                                "props": {
+                                    "model": "overwrite",
+                                    "label": "覆盖已有元数据",
+                                    "messages": "存在JSON时是否覆盖",
+                                    "hide-details": False,
+                                    "color": "primary"
                                 }
                             }
                         ]
                     }
                 ]
             },
-            # 第二行：License
+            # 第二行：License (全宽)
             {
                 "component": "VRow",
                 "content": [
@@ -99,21 +117,21 @@ class CenterStrmTrigger(_PluginBase):
                                     "label": "115中心化服务 License",
                                     "placeholder": "请输入你的授权码",
                                     "type": "password",
-                                    "persistent-hint": True,
-                                    "hint": "填错会导致无法从中心服务器获取元数据"
+                                    "hint": "填错会导致无法从中心服务器获取元数据",
+                                    "persistent-hint": True
                                 }
                             }
                         ]
                     }
                 ]
             },
-            # 第三行：CMS 地址 + Token (左右分栏)
+            # 第三行：CMS 地址 + Token (2列)
             {
                 "component": "VRow",
                 "content": [
                     {
                         "component": "VCol",
-                        "props": {"cols": 12, "md": 8},
+                        "props": {"cols": 12, "md": 6},
                         "content": [
                             {
                                 "component": "VTextField",
@@ -127,7 +145,7 @@ class CenterStrmTrigger(_PluginBase):
                     },
                     {
                         "component": "VCol",
-                        "props": {"cols": 12, "md": 4},
+                        "props": {"cols": 12, "md": 6},
                         "content": [
                             {
                                 "component": "VTextField",
@@ -141,7 +159,7 @@ class CenterStrmTrigger(_PluginBase):
                     }
                 ]
             },
-            # 第四行：同步模式 + 覆盖开关 (左右分栏)
+            # 第四行：同步模式 (半宽，因为另一边开关上去了)
             {
                 "component": "VRow",
                 "content": [
@@ -161,25 +179,10 @@ class CenterStrmTrigger(_PluginBase):
                                 }
                             }
                         ]
-                    },
-                    {
-                        "component": "VCol",
-                        "props": {"cols": 12, "md": 6},
-                        "content": [
-                            {
-                                "component": "VSwitch",
-                                "props": {
-                                    "model": "overwrite",
-                                    "title": "覆盖已有元数据",
-                                    "subtitle": "若目标目录已存在 JSON 文件是否覆盖",
-                                    "hide-details": False
-                                }
-                            }
-                        ]
                     }
                 ]
             },
-            # 第五行：路径映射大文本框
+            # 第五行：路径映射大文本框 (全宽)
             {
                 "component": "VRow",
                 "content": [
