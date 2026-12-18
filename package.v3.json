@@ -79,5 +79,19 @@
       "v0.0.1": "test"
     },
     "release": true
+  },
+  "NoticeTemplateEnhancer": {
+    "name": "通知模版增强",
+    "description": "在通知模板渲染前查询并注入媒体库已有资源质量等增强变量",
+    "labels": "通知",
+    "version": "1.0.0",
+    "icon": "Moviepilot_A.png",
+    "author": "your-name",
+    "level": 1,
+    "system_version": ">=3.0.0",
+    "history": {
+      "v1.0.0": "首次发布。"
+    },
+    "release": true
   }
 }
