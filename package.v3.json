@@ -82,14 +82,15 @@
   },
   "NoticeTemplateEnhancer": {
     "name": "通知模版增强",
-    "description": "在通知模板渲染前查询并注入媒体库已有资源质量等增强变量",
+    "description": "在通知模板渲染前注入 library_quality，显示当前媒体库资源质量",
     "labels": "通知",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "icon": "Moviepilot_A.png",
     "author": "your-name",
     "level": 1,
     "system_version": ">=3.0.0",
     "history": {
+      "v1.1.0": "改为 V3 post_message 模块扩展，注入媒体库资源质量。",
       "v1.0.0": "首次发布。"
     },
     "release": true
